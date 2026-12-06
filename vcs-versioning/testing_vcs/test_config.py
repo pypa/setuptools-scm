@@ -9,7 +9,20 @@ from collections.abc import Callable
 import pytest
 from vcs_versioning import Configuration
 from vcs_versioning._config import DEFAULT_TAG_REGEX, TagConfiguration
+from vcs_versioning._environment import VcsEnvironment
 from vcs_versioning._get_version_impl import get_version
+from vcs_versioning._scm_version import meta
+
+
+@pytest.mark.issue(1409)
+def test_preformatted_tag_with_default_config() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        config = VcsEnvironment().build_config_from_data(relative_to=".", data={})
+        assert (
+            str(meta("2025.06.03", preformatted=True, config=config).tag)
+            == "2025.06.03"
+        )
 
 
 @pytest.mark.parametrize(
