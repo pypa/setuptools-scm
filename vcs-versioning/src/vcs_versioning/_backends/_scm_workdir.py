@@ -124,9 +124,23 @@ def version_outcome(config: Configuration, tag: str | None, **meta_kw: Any) -> s
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            version = format_version(meta(tag, config=config, **meta_kw))
+            scm_version = meta(tag, config=config, **meta_kw)
     except (ValueError, TypeError):
         return f"no usable version -- tag {tag!r} does not parse as a version"
+    except Exception as exc:
+        return (
+            f"no usable version -- tag {tag!r} failed to parse"
+            f" ({type(exc).__name__}: {exc})"
+        )
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            version = format_version(scm_version)
+    except Exception as exc:
+        return (
+            f"no usable version -- tag {tag!r} failed to format"
+            f" ({type(exc).__name__}: {exc})"
+        )
     return f"{version} (from tag {tag!r})"
 
 

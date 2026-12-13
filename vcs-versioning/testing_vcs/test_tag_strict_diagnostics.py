@@ -15,7 +15,10 @@ import pytest
 from vcs_versioning import Configuration
 from vcs_versioning._backends import _git
 from vcs_versioning._config import TagConfiguration
+from vcs_versioning._environment import resolve_runtime_env
+from vcs_versioning._get_version_impl import _get_version
 from vcs_versioning._run_cmd import CompletedProcess
+from vcs_versioning._scm_version import ScmVersion
 from vcs_versioning._test_utils import WorkDir
 
 
@@ -245,6 +248,140 @@ class TestDescribeCommandOverridesStrict:
         # tag.prefix still strips prefixes, so it must never be blamed here
         assert "tag.prefix" not in message.split("Drop tag.strict")[0]
 
+    def test_strict_false_silent_when_permissive_glob_agrees(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config = make_config(strict=False)
+        wd = FakeWorkdir(
+            config,
+            {
+                "*[0-9]*": describe_output("v1"),
+                "*[0-9]*.*[0-9]*": describe_output("v0.9"),
+            },
+        )
+        with caplog.at_level(logging.WARNING):
+            _git._warn_if_describe_command_overrides_strict(
+                wd, config, CompletedProcess([], 0, describe_output("v1"), "")
+            )
+        assert reported(caplog) == []
+        assert wd.calls == ["*[0-9]*"]
+
+    def test_strict_false_warns_when_permissive_glob_disagrees(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config = make_config(strict=False)
+        wd = FakeWorkdir(
+            config,
+            {
+                "*[0-9]*": describe_output("event-2024"),
+                "*[0-9]*.*[0-9]*": describe_output("v1.0"),
+            },
+        )
+        with caplog.at_level(logging.WARNING):
+            _git._warn_if_describe_command_overrides_strict(
+                wd, config, CompletedProcess([], 0, describe_output("v1.0"), "")
+            )
+
+        (message,) = reported(caplog)
+        assert "describe_command takes precedence over tag.strict" in message
+        assert (
+            "tag.strict = false would give: 2025.dev1+gabcdef1 (from tag 'event-2024')"
+            in message
+        )
+        assert wd.calls == ["*[0-9]*"]
+
+    def test_strict_false_respects_tag_prefix(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config = make_config(prefix="pkg-", strict=False)
+        wd = FakeWorkdir(
+            config,
+            {
+                "pkg-*[0-9]*": describe_output("pkg-1"),
+                "pkg-*[0-9]*.*[0-9]*": describe_output("pkg-0.9"),
+            },
+        )
+        with caplog.at_level(logging.WARNING):
+            _git._warn_if_describe_command_overrides_strict(
+                wd, config, CompletedProcess([], 0, describe_output("pkg-1"), "")
+            )
+        assert reported(caplog) == []
+        assert wd.calls == ["pkg-*[0-9]*"]
+
+    def test_strict_false_prefix_disagrees(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config = make_config(prefix="pkg-", strict=False)
+        wd = FakeWorkdir(
+            config,
+            {
+                "pkg-*[0-9]*": describe_output("pkg-2024"),
+                "pkg-*[0-9]*.*[0-9]*": describe_output("pkg-1.0"),
+            },
+        )
+        with caplog.at_level(logging.WARNING):
+            _git._warn_if_describe_command_overrides_strict(
+                wd, config, CompletedProcess([], 0, describe_output("pkg-1.0"), "")
+            )
+        (message,) = reported(caplog)
+        assert (
+            "describe_command gives:      1.1.dev1+gabcdef1 (from tag 'pkg-1.0')"
+            in message
+        )
+        assert (
+            "tag.strict = false would give: 2025.dev1+gabcdef1 (from tag 'pkg-2024')"
+            in message
+        )
+        assert wd.calls == ["pkg-*[0-9]*"]
+
+    def test_failed_command_with_stdout_treated_as_no_tag(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config = make_config(strict=False)
+        failed_with_stdout = CompletedProcess([], 1, "fatal: error output\n", "")
+
+        # Both commands fail -> silent even though custom command printed to stdout
+        wd_empty = FakeWorkdir(config, {})
+        with caplog.at_level(logging.WARNING):
+            _git._warn_if_describe_command_overrides_strict(
+                wd_empty, config, failed_with_stdout
+            )
+        assert reported(caplog) == []
+
+        # Custom command fails with stdout while tag.strict = false matches a tag
+        wd_match = FakeWorkdir(config, {"*[0-9]*": describe_output("v1")})
+        with caplog.at_level(logging.WARNING):
+            _git._warn_if_describe_command_overrides_strict(
+                wd_match, config, failed_with_stdout
+            )
+        (message,) = reported(caplog)
+        assert "no matching tag" in message
+        assert "fatal: error output" not in message
+        assert (
+            "tag.strict = false would give: 2.dev1+gabcdef1 (from tag 'v1')" in message
+        )
+
+    def test_reported_once_per_strict_setting(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        describe_res = CompletedProcess([], 0, describe_output("nightly"), "")
+        results = {
+            "*[0-9]*.*[0-9]*": describe_output("v1.2.3"),
+            "*[0-9]*": describe_output("v1.2.3"),
+        }
+        with caplog.at_level(logging.WARNING):
+            for strict in (True, True, False, False):
+                config = make_config(strict=strict)
+                wd = FakeWorkdir(config, results)
+                _git._warn_if_describe_command_overrides_strict(
+                    wd, config, describe_res
+                )
+
+        messages = reported(caplog)
+        assert len(messages) == 2
+        assert "tag.strict = true would give:" in messages[0]
+        assert "tag.strict = false would give:" in messages[1]
+
 
 class TestIntegration:
     """End to end against real git repositories."""
@@ -291,3 +428,176 @@ class TestIntegration:
 
         messages = reported(caplog)
         assert not any("tag.strict is not set" in m for m in messages), messages
+
+    def test_describe_command_with_strict_false_silent_when_tags_match(
+        self, wd: WorkDir, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        wd.commit_testfile()
+        wd("git tag v0.9")
+        wd.commit_testfile()
+        wd("git tag v1")
+
+        describe = "git describe --dirty --tags --long --match v*"
+        config = Configuration.from_data(
+            relative_to=str(wd.cwd / "pyproject.toml"),
+            data={
+                "tag": {"strict": False},
+                "scm": {"git": {"describe_command": describe}},
+            },
+            _env=resolve_runtime_env(),
+        )
+        with caplog.at_level(logging.WARNING):
+            version = _get_version(config, force_write_version_files=False)
+
+        assert version == "1"
+        messages = reported(caplog)
+        assert not any("describe_command takes precedence" in m for m in messages), (
+            messages
+        )
+
+    def test_describe_command_with_strict_false_warns_when_tags_differ(
+        self, wd: WorkDir, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        wd.commit_testfile()
+        wd("git tag v1.0")
+        wd.commit_testfile()
+        wd("git tag event-2024")
+
+        describe = "git describe --dirty --tags --long --match v*"
+        config = Configuration.from_data(
+            relative_to=str(wd.cwd / "pyproject.toml"),
+            data={
+                "tag": {"strict": False},
+                "scm": {"git": {"describe_command": describe}},
+            },
+            _env=resolve_runtime_env(),
+        )
+        with caplog.at_level(logging.WARNING):
+            version = _get_version(config, force_write_version_files=False)
+
+        assert version is not None and version.startswith("1.1.dev1")
+        messages = reported(caplog)
+        assert any(
+            "describe_command takes precedence over tag.strict" in m
+            and "tag.strict = false would give:" in m
+            and "event-2024" in m
+            for m in messages
+        ), messages
+
+    def test_describe_command_with_strict_false_isolates_custom_scheme_errors(
+        self, wd: WorkDir, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        wd.commit_testfile()
+        wd("git tag v1.0")
+        wd.commit_testfile()
+        wd("git tag event-2024")
+        wd.commit_testfile()
+
+        def requires_minor(version: ScmVersion) -> str:
+            release = version.tag.release
+            return f"{release[0]}.{release[1]}.dev{version.distance}"
+
+        describe = "git describe --dirty --tags --long --match v*"
+        config = Configuration.from_data(
+            relative_to=str(wd.cwd / "pyproject.toml"),
+            data={
+                "version_scheme": requires_minor,
+                "local_scheme": "no-local-version",
+                "tag": {"strict": False},
+                "scm": {"git": {"describe_command": describe}},
+            },
+            _env=resolve_runtime_env(),
+        )
+        with caplog.at_level(logging.WARNING):
+            version = _get_version(config, force_write_version_files=False)
+
+        assert version == "1.0.dev2"
+        messages = reported(caplog)
+        assert any(
+            "describe_command takes precedence over tag.strict" in m
+            and "describe_command gives:      1.0.dev2 (from tag 'v1.0')" in m
+            and "tag.strict = false would give: no usable version" in m
+            and "event-2024" in m
+            and "IndexError" in m
+            for m in messages
+        ), messages
+
+    def test_describe_command_with_strict_false_preserves_branch_metadata(
+        self, wd: WorkDir, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        wd("git checkout -b feature/example")
+        wd.commit_testfile()
+        wd("git tag v1.0")
+        wd.commit_testfile()
+        wd("git tag event-2024")
+        wd.commit_testfile()
+
+        describe = "git describe --dirty --tags --long --match v*"
+        config = Configuration.from_data(
+            relative_to=str(wd.cwd / "pyproject.toml"),
+            data={
+                "version_scheme": "semver-pep440",
+                "local_scheme": "no-local-version",
+                "tag": {"strict": False},
+                "scm": {"git": {"describe_command": describe}},
+            },
+            _env=resolve_runtime_env(),
+        )
+        with caplog.at_level(logging.WARNING):
+            version = _get_version(config, force_write_version_files=False)
+
+        assert version == "1.1.0.dev2"
+        messages = reported(caplog)
+        assert any(
+            "describe_command takes precedence over tag.strict" in m
+            and "describe_command gives:      1.1.0.dev2 (from tag 'v1.0')" in m
+            and "tag.strict = false would give: 2024.1.0.dev1 (from tag 'event-2024')"
+            in m
+            for m in messages
+        ), messages
+
+    def test_describe_command_with_strict_false_applies_distance_scope(
+        self, wd: WorkDir, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        (wd.cwd / "pkg-a").mkdir()
+        (wd.cwd / "pkg-b").mkdir()
+        wd.write("pkg-a/a.py", "a = 1\n")
+        wd("git add .")
+        wd.commit()
+        wd("git tag v1.0")
+        wd.write("pkg-b/b.py", "b = 1\n")
+        wd("git add .")
+        wd.commit()
+        wd("git tag v2")
+        wd.write("pkg-b/c.py", "c = 1\n")
+        wd("git add .")
+        wd.commit()
+        # Dirty sibling file outside pkg-a must not mark pkg-a dirty either.
+        wd.write("pkg-b/c.py", "c = 2\n")
+
+        describe = "git describe --dirty --tags --long --match v*.*"
+        config = Configuration.from_data(
+            relative_to=str(wd.cwd / "pkg-a" / "pyproject.toml"),
+            data={
+                "root": "..",
+                "tag": {"strict": False},
+                "scm": {
+                    "git": {
+                        "describe_command": describe,
+                        "distance_scope": True,
+                    }
+                },
+            },
+            _env=resolve_runtime_env(),
+        )
+        with caplog.at_level(logging.WARNING):
+            version = _get_version(config, force_write_version_files=False)
+
+        assert version == "1.0"
+        messages = reported(caplog)
+        assert any(
+            "describe_command takes precedence over tag.strict" in m
+            and "describe_command gives:      1.0 (from tag 'v1.0')" in m
+            and "tag.strict = false would give: 2 (from tag 'v2')" in m
+            for m in messages
+        ), messages
