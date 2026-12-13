@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING, ClassVar
 
 from .. import _discover as discover
 from .. import _types as _t
-from .._config import Configuration
+from .._config import Configuration, Severity
 from .._integration import data_from_mime
 from .._run_cmd import CompletedProcess as _CompletedProcess
 from .._run_cmd import require_command as _require_command
 from .._run_cmd import run as _run
 from .._scm_version import ScmVersion, meta, tag_to_version
+from . import _checkout_policy as _policy
 from ._scm_workdir import (
     STRICT_DIAGNOSTIC,
     Workdir,
@@ -97,6 +98,13 @@ class GitPreParse(Enum):
     FAIL_ON_SHALLOW = "fail_on_shallow"
     FETCH_ON_SHALLOW = "fetch_on_shallow"
     FAIL_ON_MISSING_SUBMODULES = "fail_on_missing_submodules"
+
+
+class GitFetch(Enum):
+    """Network repairs ``scm.git.fetch`` may allow (:issue:`1506`)."""
+
+    UNSHALLOW = "unshallow"
+    TAGS = "tags"
 
 
 def run_git(
@@ -249,6 +257,57 @@ class GitWorkdir(Workdir):
         )
         return res.returncode == 0
 
+    def fetch(self, *, unshallow: bool, tags: bool) -> str | None:
+        """Run one ``git fetch``; return why it failed, or ``None``.
+
+        ``--tags`` overrides a ``tagOpt=--no-tags`` that ``git clone --no-tags``
+        leaves behind, which would otherwise keep the unshallow tagless.
+        """
+        args = ["fetch"]
+        if unshallow:
+            args.append("--unshallow")
+        if tags:
+            args.append("--tags")
+        res = self.run_git([*args, "--filter=blob:none"], timeout=240)
+        if res.returncode:
+            res = self.run_git(args, timeout=240)
+        if res.returncode:
+            return f"git {' '.join(args)} failed: {res.stderr.strip()}"
+        return None
+
+    def has_tags(self) -> bool:
+        return bool(self.run_git(["tag", "--list"]).stdout.strip())
+
+    def uninitialized_submodules(self) -> str | None:
+        """Why the declared submodules are not usable, or ``None``."""
+        if not (self.path / ".gitmodules").exists():
+            return None
+        status = self.run_git(["submodule", "status"])
+        if status.returncode != 0:
+            log.debug("Failed to check submodule status: %s", status.stderr)
+            return None
+        lines = status.stdout.strip().splitlines()
+        if not lines:
+            # .gitmodules without any registered submodule: cloned without
+            # --recurse-submodules
+            return (
+                f"Submodules are defined in .gitmodules but not initialized in"
+                f" {self.path}. Please run 'git submodule update --init"
+                " --recursive' to initialize them."
+            )
+        missing = [
+            parts[1]
+            for line in lines
+            if line.strip().startswith("-") and len(parts := line.split()) >= 2
+        ]
+        if missing:
+            return (
+                f"Submodules are not initialized in {self.path}:"
+                f" {', '.join(missing)}. Please run 'git submodule update --init"
+                " --recursive' to initialize them."
+            )
+        return None
+
     def fetch_shallow(self) -> None:
         try:
             self.run_git(
@@ -321,11 +380,8 @@ class GitWorkdir(Workdir):
     def get_scm_version(self) -> ScmVersion | None:
         """Obtain version metadata from this git work directory."""
         config = self.config
-        effective_pre_parse = _GIT_PRE_PARSE_FUNCTIONS.get(
-            config.scm.git.pre_parse, warn_on_shallow
-        )
         annotate_missing_export_subst(self, config)
-        return _git_parse_inner(config, self, pre_parse=effective_pre_parse)
+        return _git_parse_inner(config, self, pre_parse=_legacy_pre_parse(config))
 
     def list_tracked_files(self, path: Path | str = "") -> list[str]:
         """List files tracked by git, honoring export-ignore.
@@ -506,53 +562,13 @@ def fail_on_shallow(wd: GitWorkdir) -> None:
 
 
 def fail_on_missing_submodules(wd: GitWorkdir) -> None:
+    """Fail if submodules are defined but not initialized/cloned.
+
+    Deprecated pre_parse hook; ``on.missing_submodules = "fail"`` replaces it.
     """
-    Fail if submodules are defined but not initialized/cloned.
-
-    This pre_parse function checks if there are submodules defined in .gitmodules
-    but not properly initialized (cloned). This helps prevent packaging incomplete
-    projects when submodules are required for a complete build.
-    """
-    gitmodules_path = wd.path / ".gitmodules"
-    if not gitmodules_path.exists():
-        # No submodules defined, nothing to check
-        return
-
-    # Get submodule status - lines starting with '-' indicate uninitialized submodules
-    status_result = wd.run_git(["submodule", "status"])
-    if status_result.returncode != 0:
-        # Command failed, might not be in a git repo or other error
-        log.debug("Failed to check submodule status: %s", status_result.stderr)
-        return
-
-    status_lines = (
-        status_result.stdout.strip().split("\n") if status_result.stdout.strip() else []
-    )
-    uninitialized_submodules = []
-
-    for line in status_lines:
-        line = line.strip()
-        if line.startswith("-"):
-            # Extract submodule path (everything after the commit hash)
-            parts = line.split()
-            if len(parts) >= 2:
-                submodule_path = parts[1]
-                uninitialized_submodules.append(submodule_path)
-
-    # If .gitmodules exists but git submodule status returns nothing,
-    # it means submodules are defined but not properly set up (common after cloning without --recurse-submodules)
-    if not status_lines and gitmodules_path.exists():
-        raise ValueError(
-            f"Submodules are defined in .gitmodules but not initialized in {wd.path}. "
-            f"Please run 'git submodule update --init --recursive' to initialize them."
-        )
-
-    if uninitialized_submodules:
-        submodule_list = ", ".join(uninitialized_submodules)
-        raise ValueError(
-            f"Submodules are not initialized in {wd.path}: {submodule_list}. "
-            f"Please run 'git submodule update --init --recursive' to initialize them."
-        )
+    problem = wd.uninitialized_submodules()
+    if problem is not None:
+        raise ValueError(problem)
 
 
 # Mapping from enum items to actual pre_parse functions
@@ -562,6 +578,13 @@ _GIT_PRE_PARSE_FUNCTIONS: dict[GitPreParse, Callable[[GitWorkdir], None]] = {
     GitPreParse.FETCH_ON_SHALLOW: fetch_on_shallow,
     GitPreParse.FAIL_ON_MISSING_SUBMODULES: fail_on_missing_submodules,
 }
+
+
+def _legacy_pre_parse(config: Configuration) -> Callable[[GitWorkdir], None] | None:
+    """The deprecated ``scm.git.pre_parse`` hook, when one is configured."""
+    if config.scm.git.pre_parse is None:
+        return None
+    return _GIT_PRE_PARSE_FUNCTIONS[config.scm.git.pre_parse]
 
 
 def get_working_directory(config: Configuration, root: _t.PathT) -> GitWorkdir | None:
@@ -595,14 +618,7 @@ def parse(
     _require_command("git")
     wd = get_working_directory(config, root)
     if wd:
-        # Use function parameter first, then config setting, then default
-        if pre_parse is not None:
-            effective_pre_parse = pre_parse
-        else:
-            # config.scm.git.pre_parse is always a GitPreParse enum instance
-            effective_pre_parse = _GIT_PRE_PARSE_FUNCTIONS.get(
-                config.scm.git.pre_parse, warn_on_shallow
-            )
+        effective_pre_parse = pre_parse or _legacy_pre_parse(config)
 
         annotate_missing_export_subst(wd, config)
         return _git_parse_inner(
@@ -697,23 +713,49 @@ def apply_distance_scope(
     return scoped, wd.is_dirty_in_scope(paths)
 
 
-def _fail_on_shallow_scope(wd: DistanceScopeCapable, config: Configuration) -> None:
+SHALLOW_DISTANCE_DIAGNOSTIC = (
+    "{path} is shallow and scm.git.distance_scope is enabled; the"
+    " path-restricted distance would be wrong, possibly 0. Correct with"
+    ' "git fetch --unshallow", set scm.git.fetch = ["unshallow"], or drop'
+    " distance_scope."
+)
+
+SHALLOW_DIAGNOSTIC = (
+    '"{path}" is shallow and may cause errors. Correct with'
+    ' "git fetch --unshallow", or set scm.git.fetch = ["unshallow"].'
+)
+
+
+def _shallow_distance(
+    wd: DistanceScopeCapable, config: Configuration
+) -> _policy.Finding | None:
     """A shallow clone cannot answer a path-restricted count.
 
-    ``warn_on_shallow`` is enough for a repository-wide distance, which merely
-    ends up too small.  A scoped count walks history looking for commits that
-    touch the paths, so a truncated history does not just shorten the answer --
-    it can miss every relevant commit and report zero, which reads as an exact
-    tag.
+    A repository-wide distance merely ends up too small.  A scoped count walks
+    history looking for commits that touch the paths, so a truncated history
+    can miss every relevant commit and report zero, which reads as an exact
+    tag.  ``HEAD`` exactly on a tag is exempt: its distance is 0 either way.
     """
     if config.scm.git.scope_paths is None:
-        return
-    if wd.is_shallow() and not wd.head_is_exact_tag():
-        raise ValueError(
-            f"{wd.path} is shallow and scm.git.distance_scope is enabled;"
-            ' the path-restricted distance would be wrong. Correct with "git'
-            ' fetch --unshallow", or drop distance_scope.'
+        return None
+    if not wd.is_shallow() or wd.head_is_exact_tag():
+        return None
+    level = _policy.level_for(config.on.shallow_distance, Severity.FAIL)
+    return _policy.Finding(
+        "shallow_distance", level, SHALLOW_DISTANCE_DIAGNOSTIC.format(path=wd.path)
+    )
+
+
+def _missing_tag_hint(wd: DistanceScopeCapable, config: Configuration) -> str:
+    if wd.is_shallow():
+        return (
+            "The clone is shallow, so the tag may lie beyond its depth. Fetch"
+            ' with "git fetch --unshallow --tags", or set scm.git.fetch ='
+            ' ["unshallow", "tags"].'
         )
+    if wd.has_tags():
+        return _policy.unmatched_tags_hint(config.tag.describe_match_glob())
+    return _policy.NO_TAGS_HINT
 
 
 def version_from_describe(
@@ -753,13 +795,62 @@ def _git_parse_inner(
     describe_command: _t.CMD_TYPE | None = None,
 ) -> ScmVersion:
     # wd satisfies both DescribeCapable and WorkdirState protocols.
-    # The scope guard runs first: it is a hard error, and warn_on_shallow would
-    # otherwise report the same shallow clone as a mere warning.
-    _fail_on_shallow_scope(wd, config)
+    fetch = config.scm.git.fetch
+    want_tags = GitFetch.TAGS in fetch
+    fetch_failures: list[str] = []
+    fetched: list[bool] = []
+
+    def repair(*, unshallow: bool) -> bool:
+        fetched.append(True)
+        problem = wd.fetch(unshallow=unshallow, tags=want_tags)
+        if problem is None:
+            return True
+        log.warning("%s", problem)
+        fetch_failures.append(problem)
+        return False
+
+    if (
+        GitFetch.UNSHALLOW in fetch
+        and config.scm.git.scope_paths is not None
+        and wd.is_shallow()
+        and not wd.head_is_exact_tag()
+    ):
+        repair(unshallow=True)
     if pre_parse:
         pre_parse(wd)
 
+    findings: list[_policy.Finding] = []
+    if (scoped := _shallow_distance(wd, config)) is not None:
+        findings.append(scoped)
+    if (submodules := wd.uninitialized_submodules()) is not None:
+        level = _policy.level_for(config.on.missing_submodules, Severity.IGNORE)
+        findings.append(_policy.Finding("missing_submodules", level, submodules))
+
     version = version_from_describe(wd, config, describe_command)
+    if version is None and not fetched:
+        unshallow = GitFetch.UNSHALLOW in fetch and wd.is_shallow()
+        if (unshallow or want_tags) and repair(unshallow=unshallow):
+            version = version_from_describe(wd, config, describe_command)
+
+    if wd.is_shallow():
+        # an unset level stays quiet when describe found a tag (#1241); a
+        # legacy pre_parse hook owns the shallow check while it is configured
+        default = (
+            Severity.IGNORE
+            if version is not None or pre_parse is not None
+            else Severity.WARN
+        )
+        level = _policy.level_for(config.on.shallow, default)
+        findings.append(
+            _policy.Finding("shallow", level, SHALLOW_DIAGNOSTIC.format(path=wd.path))
+        )
+
+    if version is None:
+        hint = _missing_tag_hint(wd, config)
+        if fetch_failures:
+            hint = f"{hint}\n  The configured fetch failed: {fetch_failures[-1]}"
+        findings.append(_policy.missing_tag(config, wd.path, hint))
+    _policy.report(findings)
 
     if version is None:
         # If 'git git_describe_command' failed, try to get the information otherwise.
@@ -779,7 +870,12 @@ def _git_parse_inner(
                 dirty = wd.is_dirty_in_scope(scope_paths)
             node = "g" + node
         version = meta(
-            tag=tag, distance=distance, dirty=dirty, node=node, config=config
+            tag=tag,
+            distance=distance,
+            dirty=dirty,
+            node=node,
+            config=config,
+            tag_found=False,
         )
     branch = wd.get_branch()
     node_date = wd.get_head_date()
@@ -857,7 +953,13 @@ def archival_to_version(
         )
         return None
     else:
-        return meta("0.0", node=node, config=config)
+        finding = _policy.missing_tag(
+            config,
+            "the git archive",
+            "The archive was made from a commit no version tag reaches.",
+        )
+        _policy.report([finding])
+        return meta("0.0", node=node, config=config, tag_found=False)
 
 
 ARCHIVAL_SCOPE_DIAGNOSTIC = (

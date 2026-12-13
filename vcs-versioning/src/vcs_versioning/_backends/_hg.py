@@ -17,6 +17,7 @@ from .._run_cmd import run as _run
 from .._scm_version import ScmVersion, meta, tag_to_version
 from .._version_cls import Version
 from .._version_schemes import format_version
+from . import _checkout_policy as _policy
 from ._scm_workdir import (
     STRICT_DIAGNOSTIC,
     Workdir,
@@ -127,6 +128,9 @@ def run_hg(
     """Run mercurial command with the configured hg executable."""
     cmd = [hg_command or _get_hg_command(), *args]
     return _run(cmd, cwd=cwd, timeout=timeout, **kwargs)
+
+
+HG_NO_TAG_HINT = 'Tag a release with "hg tag", or pull the tags from upstream.'
 
 
 class HgWorkdir(Workdir):
@@ -290,6 +294,7 @@ class HgWorkdir(Workdir):
             dirty=dirty,
             branch=branch,
             node_date=node_date,
+            tag_found=False,
         )
 
     def _parse_tags(self, tags_str: str) -> list[str]:
@@ -325,15 +330,18 @@ class HgWorkdir(Workdir):
             else:
                 dist = self.get_distance_revs(tag_str)
 
+            tag_found = True
             if tag_str == "null" or tag_str is None:
                 tag = Version("0.0")
                 dist += 1
+                tag_found = False
             else:
                 maybe_tag = tag_to_version(tag_str, config=config)
                 if maybe_tag is None:
                     # If tag conversion fails, treat as no tag found
                     tag = Version("0.0")
                     dist += 1
+                    tag_found = False
                 else:
                     tag = maybe_tag
 
@@ -346,6 +354,7 @@ class HgWorkdir(Workdir):
                     branch=branch,
                     config=config,
                     node_date=node_date,
+                    tag_found=tag_found,
                 )
             else:
                 return meta(tag, config=config, node_date=node_date)
@@ -401,7 +410,13 @@ class HgWorkdir(Workdir):
 
     def get_scm_version(self) -> ScmVersion | None:
         """Obtain version metadata from this hg work directory."""
-        return self.get_meta(self.config)
+        version = self.get_meta(self.config)
+        if version is not None and not version.tag_found:
+            # here, not in get_meta: the tag.strict probe calls get_meta again
+            _policy.report(
+                [_policy.missing_tag(self.config, self.path, HG_NO_TAG_HINT)]
+            )
+        return version
 
     def list_tracked_files(self, path: Path | str = "") -> list[str]:
         """List files tracked by mercurial."""
@@ -494,7 +509,15 @@ def archival_to_version(data: dict[str, str], config: Configuration) -> ScmVersi
             config=config,
         )
     else:
-        return meta(config.version_cls("0.0"), node=node, config=config)
+        finding = _policy.missing_tag(
+            config,
+            "the hg archive",
+            "The archive was made from a changeset no version tag reaches.",
+        )
+        _policy.report([finding])
+        return meta(
+            config.version_cls("0.0"), node=node, config=config, tag_found=False
+        )
 
 
 def parse_archival(root: _t.PathT, config: Configuration) -> ScmVersion:

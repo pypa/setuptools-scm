@@ -57,9 +57,12 @@ dynamic = ["version"]
 # Configure custom options here (version schemes, file writing, etc.)
 version_file = "src/mypackage/_version.py"
 
+# Example: fail if submodules are not initialized
+[tool.setuptools_scm.on]
+missing_submodules = "fail"
+
 # Example: Git-specific configuration
 [tool.setuptools_scm.scm.git]
-pre_parse = "fail_on_missing_submodules"  # Fail if submodules are not initialized
 describe_command = "git describe --dirty --tags --long --exclude *js*"  # Custom Git describe command
 ```
 

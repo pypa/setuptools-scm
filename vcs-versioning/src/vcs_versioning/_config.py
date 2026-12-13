@@ -8,6 +8,7 @@ import os
 import re
 import warnings
 from collections.abc import Mapping
+from enum import Enum
 from pathlib import Path
 from re import Pattern
 from typing import TYPE_CHECKING, Any, Protocol
@@ -110,13 +111,6 @@ def _check_tag_regex(value: str | Pattern[str] | None) -> Pattern[str]:
     return regex
 
 
-def _get_default_git_pre_parse() -> _git.GitPreParse:
-    """Get the default git pre_parse enum value"""
-    from ._backends import _git
-
-    return _git.GitPreParse.WARN_ON_SHALLOW
-
-
 def _get_default_git_distance_count() -> _git.GitDistanceCount:
     """Get the default git distance_count enum value"""
     from ._backends import _git
@@ -134,9 +128,23 @@ class ParseFunction(Protocol):
 class GitConfiguration:
     """Git-specific configuration options"""
 
-    pre_parse: _git.GitPreParse = dataclasses.field(
-        default_factory=lambda: _get_default_git_pre_parse()
-    )
+    pre_parse: _git.GitPreParse | None = None
+    """Deprecated: use ``on.shallow``, ``on.missing_submodules`` and ``fetch``.
+
+    When set, the legacy hook keeps its exact behaviour and owns the shallow
+    check, so the ``on.shallow`` default stays quiet beside it.
+    """
+
+    fetch: list[_git.GitFetch] = dataclasses.field(default_factory=list)
+    """Network repairs a build may attempt, each only when it changes the answer.
+
+    - ``"unshallow"``: ``git fetch --unshallow`` when describe failed on a
+      shallow clone, or before a ``distance_scope`` count.
+    - ``"tags"``: ``git fetch --tags`` when describe found no tag; combined
+      with ``"unshallow"`` into one fetch, since tags alone stay unreachable
+      from a shallow history.
+    """
+
     describe_command: _t.CMD_TYPE | None = None
 
     distance_scope: bool | list[str] = False
@@ -169,7 +177,13 @@ class GitConfiguration:
         """Create GitConfiguration from configuration data, converting strings to enums"""
         git_data = data.copy()
 
-        # Convert string pre_parse values to enum instances
+        if git_data.get("pre_parse") is not None:
+            warnings.warn(
+                "scm.git.pre_parse is deprecated. Use on.shallow,"
+                " on.missing_submodules and scm.git.fetch instead.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         if "pre_parse" in git_data and isinstance(git_data["pre_parse"], str):
             from ._backends import _git
 
@@ -196,12 +210,28 @@ class GitConfiguration:
                     f"Valid options are: {', '.join(valid_options)}"
                 ) from e
 
+        if "fetch" in git_data:
+            git_data["fetch"] = _check_git_fetch(git_data["fetch"])
+
         if "distance_scope" in git_data:
             git_data["distance_scope"] = _check_distance_scope(
                 git_data["distance_scope"]
             )
 
         return cls(**git_data)
+
+
+def _check_git_fetch(value: object) -> list[_git.GitFetch]:
+    """Validate ``scm.git.fetch`` from user configuration."""
+    from ._backends import _git
+
+    valid = ", ".join(repr(option.value) for option in _git.GitFetch)
+    if isinstance(value, (list, tuple)):
+        try:
+            return [_git.GitFetch(item) for item in value]
+        except ValueError:
+            pass
+    raise ValueError(f"scm.git.fetch must be a list drawn from {valid}, got {value!r}.")
 
 
 def _check_distance_scope(value: object) -> bool | list[str]:
@@ -305,6 +335,74 @@ class _TagRegexDescriptor:
         obj.tag.regex = _check_tag_regex(value)
 
 
+class Severity(Enum):
+    """What to do when a checkout condition holds."""
+
+    IGNORE = "ignore"
+    WARN = "warn"
+    FAIL = "fail"
+
+
+@dataclasses.dataclass(frozen=True)
+class OnConfiguration:
+    """What to report when the checkout cannot give an exact answer (:issue:`1506`).
+
+    ``None`` means the user did not choose, which is not the same as any
+    level: each default depends on whether the condition changed the version.
+    An explicit level applies whenever its condition holds.
+    """
+
+    missing_tag: Severity | None = None
+    """No version tag found; the version was invented from ``0.0``.
+
+    Default: warn, unless ``fallback_version`` is set.
+    """
+
+    shallow: Severity | None = None
+    """The git clone is shallow.
+
+    Default: warn when describe found no tag, otherwise quiet (:issue:`1241`).
+    """
+
+    shallow_distance: Severity | None = None
+    """A shallow clone under ``scm.git.distance_scope``, whose count can be zero.
+
+    Default: fail.  ``HEAD`` exactly on a tag is exempt, the count is 0 there.
+    """
+
+    missing_submodules: Severity | None = None
+    """Submodules are declared in ``.gitmodules`` but not checked out.
+
+    Default: ignore.
+    """
+
+    @classmethod
+    def from_data(cls, data: Mapping[str, object] | None) -> OnConfiguration:
+        """Validate the ``on`` table from user configuration."""
+        if not data:
+            return cls()
+        known = [field.name for field in dataclasses.fields(cls)]
+        unknown = sorted(set(data) - set(known))
+        if unknown:
+            raise ValueError(
+                f"Unknown on.* condition(s) {', '.join(unknown)}."
+                f" Valid conditions are: {', '.join(known)}"
+            )
+        levels = ", ".join(repr(level.value) for level in Severity)
+        parsed: dict[str, Severity] = {}
+        for name, value in data.items():
+            if isinstance(value, Severity):
+                parsed[name] = value
+                continue
+            try:
+                parsed[name] = Severity(value)
+            except ValueError:
+                raise ValueError(
+                    f"on.{name} must be one of {levels}, got {value!r}."
+                ) from None
+        return cls(**parsed)
+
+
 @dataclasses.dataclass
 class ScmConfiguration:
     """SCM-specific configuration options"""
@@ -373,6 +471,7 @@ class Configuration:
     scm: ScmConfiguration = dataclasses.field(
         default_factory=lambda: ScmConfiguration()
     )
+    on: OnConfiguration = dataclasses.field(default_factory=OnConfiguration)
 
     _env: VcsEnvironment | None = dataclasses.field(
         default=None, repr=False, compare=False
@@ -578,11 +677,13 @@ class Configuration:
         tag_config = TagConfiguration.from_data(tag_data if tag_data else None)
         scm_data = data.pop("scm", {})
         scm_config = ScmConfiguration.from_data(scm_data)
+        on_config = OnConfiguration.from_data(data.pop("on", None))
         return cls(
             relative_to=relative_to,
             version_cls=version_cls,
             tag=tag_config,
             scm=scm_config,
+            on=on_config,
             _env=_env,
             **data,
         )

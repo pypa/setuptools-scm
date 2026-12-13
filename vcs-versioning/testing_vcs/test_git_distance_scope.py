@@ -13,12 +13,13 @@ from pathlib import Path
 
 import pytest
 from vcs_versioning import Configuration
+from vcs_versioning._backends import _git
 from vcs_versioning._backends._git import (
     GitDistanceCount,
     archival_to_version,
     resolve_scope_paths,
 )
-from vcs_versioning._config import GitConfiguration
+from vcs_versioning._config import GitConfiguration, OnConfiguration, Severity
 from vcs_versioning._scm_version import ScmVersion
 from vcs_versioning._test_utils import WorkDir
 
@@ -43,6 +44,11 @@ def touch(wd: WorkDir, path: str, reason: str) -> None:
     wd.add_and_commit(reason)
 
 
+def project_version_with(wd: WorkDir, on: OnConfiguration) -> ScmVersion:
+    """``project_version`` with ``distance_scope`` and an ``on`` table."""
+    return project_version(wd, distance_scope=True, _on=on)
+
+
 def project_version(
     wd: WorkDir, project: str = PKG_A, tag_prefix: str = "", **git_kw: object
 ) -> ScmVersion:
@@ -54,6 +60,10 @@ def project_version(
     depth = len(Path(project).parts)
     config = Configuration(relative_to=str(pyproject), root="/".join([".."] * depth))
     config.tag.prefix = tag_prefix
+    on = git_kw.pop("_on", None)
+    if on is not None:
+        assert isinstance(on, OnConfiguration)
+        config.on = on
     for key, value in git_kw.items():
         setattr(config.scm.git, key, value)
     workdir = config.discover_workdir()
@@ -287,6 +297,47 @@ class TestShallow:
 
         with pytest.raises(ValueError, match="shallow"):
             project_version(shallow, distance_scope=True)
+
+    @pytest.fixture
+    def shallow(self, monorepo: WorkDir, tmp_path: Path) -> WorkDir:
+        clone = tmp_path / "shallow"
+        monorepo(
+            [
+                *("git", "clone", "-q"),
+                *("--depth", "1"),
+                monorepo.cwd.as_uri(),
+                str(clone),
+            ]
+        )
+        shallow = WorkDir(clone)
+        shallow.configure_git_commands()
+        return shallow
+
+    @pytest.mark.issue(1506)
+    def test_explicit_level_softens_the_guard(self, shallow: WorkDir) -> None:
+        # no tag within depth 1, so the unset on.shallow warns as well
+        with pytest.warns(UserWarning, match="shallow") as record:
+            project_version_with(
+                shallow, on=OnConfiguration(shallow_distance=Severity.WARN)
+            )
+        messages = [str(w.message) for w in record]
+        assert any("distance would be wrong" in m for m in messages)
+
+    @pytest.mark.issue(1506)
+    def test_shallow_warn_does_not_soften_the_guard(self, shallow: WorkDir) -> None:
+        with pytest.raises(ValueError, match="distance would be wrong"):
+            project_version_with(shallow, on=OnConfiguration(shallow=Severity.WARN))
+
+    @pytest.mark.issue(1506)
+    def test_unshallow_runs_before_the_scoped_count(
+        self, monorepo: WorkDir, shallow: WorkDir
+    ) -> None:
+        expected = project_version(monorepo, distance_scope=True)
+        version = project_version(
+            shallow, distance_scope=True, fetch=[_git.GitFetch.UNSHALLOW]
+        )
+        assert not (shallow.cwd / ".git" / "shallow").exists()
+        assert (version.tag, version.distance) == (expected.tag, expected.distance)
 
 
 class TestUnsupportedWorkdir:

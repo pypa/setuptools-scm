@@ -218,19 +218,45 @@ strict = true      # require tags to contain at least one dot
         `describe_command` is a supported way to bring your own match pattern
         while keeping prefix stripping.
 
+`scm.git.fetch`
+:   Network repairs a build may attempt, each only when it changes the answer.
+    Default: none.
+
+    - `"unshallow"`: run `git fetch --unshallow` when `git describe` found no
+      tag on a shallow clone, or before a `distance_scope` count.
+    - `"tags"`: run `git fetch --tags` when `git describe` found no tag.
+
+    ```toml
+    [tool.setuptools_scm.scm.git]
+    fetch = ["unshallow", "tags"]
+    ```
+
+    A shallow clone whose describe already found a tag is left alone, so a
+    normal CI build pays no network round-trip.  With both entries, one
+    `git fetch --unshallow --tags` runs: tags fetched into a shallow history
+    stay unreachable from `HEAD`, and `git clone --no-tags` configures the
+    remote so that an unshallow alone brings no tags.
+
+    If the fetch fails, the build does not stop there: the `on.*` level of
+    whatever is still wrong decides.  A repository that has no matching tag
+    upstream either fetches on every build, since nothing locally tells the
+    two cases apart.
+
 `scm.git.pre_parse`
-:   A string specifying which git pre-parse function to use before parsing version information.
-    Available options:
+:   **Deprecated**: use [`on.shallow`](#checkout-conditions),
+    `on.missing_submodules` and `scm.git.fetch`.
 
-    - `"warn_on_shallow"` (default): Warns when the repository is shallow (skipped when `HEAD` is exactly on a tag, where a shallow clone is sufficient)
-    - `"fail_on_shallow"`: Fails with an error when the repository is shallow (not when `HEAD` is exactly on a tag)
-    - `"fetch_on_shallow"`: Automatically fetches to rectify shallow repositories (skipped when `HEAD` is exactly on a tag)
-    - `"fail_on_missing_submodules"`: Fails when submodules are defined but not initialized
+    | `pre_parse` | replacement |
+    | --- | --- |
+    | `"warn_on_shallow"` | nothing, the default |
+    | `"fail_on_shallow"` | `on.shallow = "fail"` |
+    | `"fetch_on_shallow"` | `scm.git.fetch = ["unshallow"]` |
+    | `"fail_on_missing_submodules"` | `on.missing_submodules = "fail"` |
 
-        The `"fail_on_missing_submodules"` option is useful to prevent packaging incomplete
-    projects when submodules are required for a complete build.
-
-    Note: This setting is overridden by any explicit `pre_parse` parameter passed to the git parse function.
+    While set, the legacy hook keeps its old behaviour, including skipping a
+    shallow clone whose `HEAD` is exactly on a tag, and takes over the shallow
+    check from the `on.shallow` default.  An explicit `on.shallow` still
+    applies on top.
 
 `scm.git.distance_scope`
 :   Restrict the distance count to the commits that touch this project, for
@@ -275,7 +301,8 @@ strict = true      # require tags to contain at least one dot
         A scoped count walks history looking for commits that touch the paths,
         so a truncated history does not merely shorten the answer -- it can
         miss every relevant commit and report `0`, which reads as an exact tag.
-        This is an error regardless of `scm.git.pre_parse`.
+        This is an error unless `on.shallow_distance` says otherwise; set
+        `scm.git.fetch = ["unshallow"]` to repair the clone before counting.
 
     !!! note "git archives carry a repository-wide distance"
 
@@ -363,6 +390,60 @@ strict = true      # require tags to contain at least one dot
     version_file = "mypackage/_version.py"
     write_to_source = true
     ```
+
+## Checkout Conditions
+
+Some checkouts cannot give an exact version: no tag is reachable, the clone is
+shallow, submodules are missing.  The `[tool.setuptools_scm.on]` table says
+what to do about each, with one of `"ignore"`, `"warn"` or `"fail"`:
+
+```toml
+[tool.setuptools_scm.on]
+missing_tag = "fail"
+```
+
+Leaving a condition out is not the same as setting it to its default level:
+the defaults depend on whether the condition changed the version, while an
+explicit level applies whenever the condition holds.
+
+`on.missing_tag`
+:   No version tag was found, so the version was invented from `0.0`.
+    Default: warn in the build log, or stay quiet when `fallback_version` is
+    set.  An explicit level applies even with `fallback_version`.
+
+`on.shallow`
+:   The git clone is shallow.  Default: warn when `git describe` found no tag,
+    otherwise stay quiet, since the tag was within reach.
+
+`on.shallow_distance`
+:   A shallow clone with `scm.git.distance_scope`, whose path-restricted count
+    can miss every relevant commit.  Default: fail.  `HEAD` exactly on a tag
+    is exempt.  This is separate from `on.shallow`, so `on.shallow = "warn"`
+    does not soften it.
+
+`on.missing_submodules`
+:   `.gitmodules` declares submodules that are not checked out.
+    Default: ignore.
+
+Every condition that holds is reported, and the build fails once, naming each
+condition set to `"fail"`.  To repair a checkout instead of reporting it, see
+[`scm.git.fetch`](#other-configuration).
+
+A release job that must never publish a fallback version:
+
+```toml
+[tool.setuptools_scm.on]
+missing_tag = "fail"
+```
+
+The same from the CI environment, without editing `pyproject.toml`:
+
+```bash
+export SETUPTOOLS_SCM_OVERRIDES_FOR_MYPKG='{on = {missing_tag = "fail"}}'
+```
+
+An override replaces the whole `on` table from `pyproject.toml`, so repeat
+every condition it should keep.
 
 ## setuptools-scm Specific Configuration
 

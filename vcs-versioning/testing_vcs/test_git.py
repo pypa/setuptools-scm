@@ -868,8 +868,8 @@ pre_parse = "fail_on_missing_submodules"
 """
     pyproject_path.write_text(pyproject_content, encoding="utf-8")
 
-    # Parse the configuration from file
-    config = Configuration.from_file(pyproject_path)
+    with pytest.warns(DeprecationWarning, match="pre_parse is deprecated"):
+        config = Configuration.from_file(pyproject_path)
 
     # Verify the nested configuration was parsed correctly and converted to enum
     assert config.scm.git.pre_parse == git.GitPreParse.FAIL_ON_MISSING_SUBMODULES
@@ -880,8 +880,8 @@ def test_nested_scm_git_config_from_data() -> None:
     # Test configuration parsing directly without file I/O
     config_data = {"scm": {"git": {"pre_parse": "fail_on_missing_submodules"}}}
 
-    # Parse the configuration data
-    config = Configuration.from_data(relative_to=".", data=config_data)
+    with pytest.warns(DeprecationWarning, match="pre_parse is deprecated"):
+        config = Configuration.from_data(relative_to=".", data=config_data)
 
     # Verify the nested configuration was parsed correctly and converted to enum
     assert config.scm.git.pre_parse == git.GitPreParse.FAIL_ON_MISSING_SUBMODULES
@@ -893,10 +893,11 @@ def test_invalid_git_pre_parse_raises_error() -> None:
     invalid_config_data = {"scm": {"git": {"pre_parse": "invalid_function"}}}
 
     # Parse the configuration data - should raise ValueError
-    with pytest.raises(
-        ValueError, match="Invalid git pre_parse function 'invalid_function'"
-    ):
-        Configuration.from_data(relative_to=".", data=invalid_config_data)
+    with pytest.warns(DeprecationWarning, match="pre_parse is deprecated"):
+        with pytest.raises(
+            ValueError, match="Invalid git pre_parse function 'invalid_function'"
+        ):
+            Configuration.from_data(relative_to=".", data=invalid_config_data)
 
 
 def test_git_describe_command_backward_compatibility() -> None:
