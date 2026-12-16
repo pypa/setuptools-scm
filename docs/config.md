@@ -182,8 +182,10 @@ strict = true      # require tags to contain at least one dot
 
 `normalize`
 :   A boolean flag indicating if the version string should be normalized.
-    Defaults to `True`. Setting this to `False` is equivalent to setting
-    `version_cls` to [vcs_versioning.NonNormalizedVersion][]
+    Defaults to `True`. Setting this to `False` is deprecated, as is selecting
+    [vcs_versioning.NonNormalizedVersion][] as the `version_cls`. Remove either
+    setting to use normalized versions. For example, a tag of `2025.06.03`
+    will produce the version `2025.6.3`, matching the distribution filename.
 
 `version_cls: type|str = packaging.version.Version`
 :   An optional class used to parse, verify and possibly normalize the version
@@ -191,11 +193,8 @@ strict = true      # require tags to contain at least one dot
     `str` should return the normalized version string to use.
     This option can also receive a class qualified name as a string.
 
-    The [vcs_versioning.NonNormalizedVersion][] convenience class is
-    provided to disable the normalization step done by
-    `packaging.version.Version`. If this is used while `setuptools-scm`
-    is integrated in a setuptools packaging process, the non-normalized
-    version number will appear in all files (see `version_file` note).
+    Selecting the deprecated [vcs_versioning.NonNormalizedVersion][] class still
+    preserves the original spelling in a generated `version_file`.
 
     !!! note "normalization still applies to artifact filenames"
         Setuptools will still normalize it to create the final distribution,

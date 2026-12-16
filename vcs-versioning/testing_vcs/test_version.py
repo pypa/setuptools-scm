@@ -20,7 +20,8 @@ from vcs_versioning._version_schemes import (
 )
 
 c = Configuration()
-c_non_normalize = Configuration(version_cls=NonNormalizedVersion)
+with pytest.warns(DeprecationWarning, match="NonNormalizedVersion"):
+    c_non_normalize = Configuration(version_cls=NonNormalizedVersion)
 
 
 @pytest.mark.parametrize(
