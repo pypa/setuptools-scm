@@ -11,7 +11,7 @@ repos:
     -   id: debug-statements
 
 - repo: https://github.com/astral-sh/ruff-pre-commit
-  rev: v0.17.3
+  rev: v0.17.6
   hooks:
     # Explicit --config so each half uses its own settings (astral-sh/ruff#11924).
     # Workspace = everything except setuptools-scm/ (src/, vcs-versioning/, docs/, …).
@@ -66,7 +66,7 @@ repos:
       - id: sp-repo-review
 
 -   repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.31.1
+    rev: v1.33.1
     hooks:
     -   id: zizmor
 
