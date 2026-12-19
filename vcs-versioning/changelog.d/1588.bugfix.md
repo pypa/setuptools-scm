@@ -1,0 +1,1 @@
+Compare `scm.git.describe_command` against the permissive tag glob when `tag.strict = false`, isolate hypothetical version-formatting failures in the diagnostic, and preserve branch, commit-date, and `distance_scope` metadata when rendering diagnostic versions.
