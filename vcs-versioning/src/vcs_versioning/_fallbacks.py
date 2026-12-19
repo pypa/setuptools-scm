@@ -38,5 +38,7 @@ def fallback_version(root: _t.PathT, config: Configuration) -> ScmVersion | None
                 return meta(str(version), preformatted=True, config=config)
     if config.fallback_version is not None:
         log.debug("FALLBACK %s", config.fallback_version)
-        return meta(config.fallback_version, preformatted=True, config=config)
+        return meta(
+            config.fallback_version, preformatted=True, config=config, tag_found=False
+        )
     return None

@@ -113,6 +113,15 @@ class MetadataWorkdir(FallbackWorkdir):
                 self.metadata_dir,
             )
             return None
+        if not data.tag_found:
+            # The checkout is gone, so nothing here can be repaired, and a
+            # redistributor cannot change the upstream level: warn at most.
+            from ._backends import _checkout_policy as _policy
+
+            finding = _policy.missing_tag(
+                self.config, self.metadata_dir, _policy.STORED_NO_TAG_HINT
+            )
+            _policy.report([_policy.at_most_warn(finding)])
         return meta(
             tag=tag,
             distance=data.distance,
@@ -204,7 +213,12 @@ class StaticWorkdir(FallbackWorkdir):
                     return meta(str(version), preformatted=True, config=config)
         if config.fallback_version is not None:
             log.debug("FALLBACK %s", config.fallback_version)
-            return meta(config.fallback_version, preformatted=True, config=config)
+            return meta(
+                config.fallback_version,
+                preformatted=True,
+                config=config,
+                tag_found=False,
+            )
         return None
 
     def list_tracked_files(self, path: Path | str = "") -> list[str]:

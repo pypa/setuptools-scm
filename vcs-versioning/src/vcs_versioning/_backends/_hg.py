@@ -490,7 +490,7 @@ def parse(root: _t.PathT, config: Configuration) -> ScmVersion | None:
     if wd is None:
         return None
 
-    return wd.get_meta(config)
+    return wd.get_scm_version()
 
 
 def archival_to_version(data: dict[str, str], config: Configuration) -> ScmVersion:

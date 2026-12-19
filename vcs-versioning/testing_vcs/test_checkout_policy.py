@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import logging
+import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from vcs_versioning import Configuration
-from vcs_versioning._backends import _git
+from vcs_versioning import Configuration, _fallbacks
+from vcs_versioning._backends import _git, _hg
 from vcs_versioning._config import (
     GitConfiguration,
     OnConfiguration,
     ScmConfiguration,
     Severity,
 )
+from vcs_versioning._fallback_workdir import MetadataWorkdir, StaticWorkdir
 from vcs_versioning._overrides import read_toml_overrides
 from vcs_versioning._run_cmd import run
+from vcs_versioning._scm_metadata import ScmVersionData, write_scm_version_data
 from vcs_versioning._scm_version import ScmVersion
 from vcs_versioning.test_api import DebugMode, WorkDir
 
@@ -228,6 +232,103 @@ class TestFetch:
         wd(["git", "remote", "add", "origin", (tmp_path / "gone").as_uri()])
         with pytest.raises(ValueError, match="(?s)no version tag found.*fetch failed"):
             parse(wd.cwd, config(fetch=["tags"], missing_tag="fail"))
+
+    def test_a_failed_fetch_does_not_warn_past_an_ignore(
+        self, wd: WorkDir, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        wd.commit_testfile()
+        wd(["git", "remote", "add", "origin", (tmp_path / "gone").as_uri()])
+        with caplog.at_level(logging.WARNING):
+            parse(wd.cwd, config(fetch=["tags"], missing_tag="ignore"))
+        assert warnings_logged(caplog) == []
+
+    def test_a_fetch_timeout_applies_the_level(
+        self, wd: WorkDir, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A stalled remote must not abort a repair the build only may attempt."""
+        wd.commit_testfile()
+        run_git = _git.GitWorkdir.run_git
+
+        def stalled(self: _git.GitWorkdir, args: Sequence[str], **kw: object) -> object:
+            if args[0] == "fetch":
+                raise subprocess.TimeoutExpired(["git", *args], 240)
+            return run_git(self, args, **kw)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(_git.GitWorkdir, "run_git", stalled)
+        with pytest.raises(ValueError, match="(?s)no version tag found.*timed out"):
+            parse(wd.cwd, config(fetch=["tags"], missing_tag="fail"))
+
+
+def warnings_logged(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+class TestMercurial:
+    def test_parse_applies_missing_tag(self, tmp_path: Path) -> None:
+        """The exported parse() must not skip the check get_scm_version() makes."""
+        hg = WorkDir(tmp_path).setup_hg()
+        hg.commit_testfile()
+        cfg = Configuration(
+            root=str(tmp_path), on=OnConfiguration(missing_tag=Severity.FAIL)
+        )
+        with pytest.raises(ValueError, match="no version tag found"):
+            _hg.parse(str(tmp_path), cfg)
+
+
+class TestStoredMetadata:
+    """An sdist carries the version but not the checkout it came from."""
+
+    def stored(self, tmp_path: Path, *, tag_found: bool) -> MetadataWorkdir:
+        data = ScmVersionData(
+            tag="0.0",
+            distance=3,
+            node="gabc1234",
+            dirty=False,
+            branch=None,
+            node_date=None,
+            tag_found=tag_found,
+        )
+        write_scm_version_data(tmp_path, data)
+        return MetadataWorkdir(tmp_path, config(missing_tag="fail"))
+
+    def test_a_stored_missing_tag_warns_instead_of_failing(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Nothing can be repaired here, and a redistributor cannot change the level."""
+        with caplog.at_level(logging.WARNING):
+            version = self.stored(tmp_path, tag_found=False).get_scm_version()
+        assert version is not None
+        assert not version.tag_found
+        assert any("no version tag found" in m for m in warnings_logged(caplog))
+
+    def test_a_stored_tag_says_nothing(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            self.stored(tmp_path, tag_found=True).get_scm_version()
+        assert warnings_logged(caplog) == []
+
+
+class TestConfiguredFallbackIsNotATag:
+    def test_static_workdir(self, tmp_path: Path) -> None:
+        version = StaticWorkdir(
+            tmp_path, config(fallback_version="1.2")
+        ).get_scm_version()
+        assert version is not None
+        assert not version.tag_found
+
+    def test_legacy_fallback(self, tmp_path: Path) -> None:
+        version = _fallbacks.fallback_version(tmp_path, config(fallback_version="1.2"))
+        assert version is not None
+        assert not version.tag_found
+
+    def test_parentdir_name_counts_as_a_release(self, tmp_path: Path) -> None:
+        release = tmp_path / "proj-1.2"
+        release.mkdir()
+        cfg = Configuration(parentdir_prefix_version="proj-")
+        version = StaticWorkdir(release, cfg).get_scm_version()
+        assert version is not None
+        assert version.tag_found
 
 
 class TestMissingSubmodules:

@@ -106,6 +106,10 @@ the `on.shallow` default.  An explicit `on.shallow` still applies on top.
 ## Consequences
 
 - An unconfigured shallow clone no longer warns when describe found a tag.
+- An sdist records whether its version came from a tag.  Building from an
+  sdist whose metadata says it did not warns, and never fails: the checkout is
+  gone, and a redistributor rebuilding the sdist cannot change the upstream
+  level.
 - Tagless repositories now warn in the build log by default.  The warning goes
   through logging, not `warnings.warn`, so test suites running with
   `-W error` keep passing on tagless fixtures.  Shallow clones still use

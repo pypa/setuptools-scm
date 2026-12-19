@@ -13,7 +13,7 @@ from datetime import date, datetime, timezone
 from enum import Enum
 from os.path import samefile
 from pathlib import Path
-from subprocess import CalledProcessError
+from subprocess import CalledProcessError, TimeoutExpired
 from typing import TYPE_CHECKING, ClassVar
 
 from .. import _discover as discover
@@ -268,11 +268,15 @@ class GitWorkdir(Workdir):
             args.append("--unshallow")
         if tags:
             args.append("--tags")
-        res = self.run_git([*args, "--filter=blob:none"], timeout=240)
+        command = f"git {' '.join(args)}"
+        try:
+            res = self.run_git([*args, "--filter=blob:none"], timeout=240)
+            if res.returncode:
+                res = self.run_git(args, timeout=240)
+        except TimeoutExpired:
+            return f"{command} timed out after 240 seconds"
         if res.returncode:
-            res = self.run_git(args, timeout=240)
-        if res.returncode:
-            return f"git {' '.join(args)} failed: {res.stderr.strip()}"
+            return f"{command} failed: {res.stderr.strip()}"
         return None
 
     def has_tags(self) -> bool:
@@ -805,7 +809,7 @@ def _git_parse_inner(
         problem = wd.fetch(unshallow=unshallow, tags=want_tags)
         if problem is None:
             return True
-        log.warning("%s", problem)
+        log.debug("%s", problem)
         fetch_failures.append(problem)
         return False
 
@@ -847,9 +851,11 @@ def _git_parse_inner(
 
     if version is None:
         hint = _missing_tag_hint(wd, config)
-        if fetch_failures:
-            hint = f"{hint}\n  The configured fetch failed: {fetch_failures[-1]}"
         findings.append(_policy.missing_tag(config, wd.path, hint))
+    if fetch_failures:
+        findings = _policy.with_note(
+            findings, f"The configured fetch failed: {fetch_failures[-1]}"
+        )
     _policy.report(findings)
 
     if version is None:

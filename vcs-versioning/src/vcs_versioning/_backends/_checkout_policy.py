@@ -72,6 +72,24 @@ def missing_tag(config: Configuration, path: object, hint: str | None) -> Findin
     )
 
 
+def with_note(findings: Iterable[Finding], note: str) -> list[Finding]:
+    """Append *note* to every finding, such as why a repair did not help."""
+    return [dataclasses.replace(f, message=f"{f.message}\n  {note}") for f in findings]
+
+
+def at_most_warn(finding: Finding) -> Finding:
+    """Lower a failing finding to a warning; others are unchanged."""
+    if finding.level is Severity.FAIL:
+        return dataclasses.replace(finding, level=Severity.WARN)
+    return finding
+
+
+STORED_NO_TAG_HINT = (
+    "The stored version metadata says the build that wrote it found no tag;"
+    " rebuild the sdist from a tagged checkout."
+)
+
+
 def report(findings: Iterable[Finding]) -> None:
     """Warn, or fail once naming every failing condition.
 
