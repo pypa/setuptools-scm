@@ -114,14 +114,15 @@ class MetadataWorkdir(FallbackWorkdir):
             )
             return None
         if not data.tag_found:
-            # The checkout is gone, so nothing here can be repaired, and a
-            # redistributor cannot change the upstream level: warn at most.
             from ._backends import _checkout_policy as _policy
 
-            finding = _policy.missing_tag(
-                self.config, self.metadata_dir, _policy.STORED_NO_TAG_HINT
+            _policy.report(
+                [
+                    _policy.missing_tag(
+                        self.config, self.metadata_dir, _policy.STORED_NO_TAG_HINT
+                    )
+                ]
             )
-            _policy.report([_policy.at_most_warn(finding)])
         return meta(
             tag=tag,
             distance=data.distance,

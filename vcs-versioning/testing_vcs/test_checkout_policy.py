@@ -306,7 +306,9 @@ class TestMercurial:
 class TestStoredMetadata:
     """An sdist carries the version but not the checkout it came from."""
 
-    def stored(self, tmp_path: Path, *, tag_found: bool) -> MetadataWorkdir:
+    def stored(
+        self, tmp_path: Path, *, tag_found: bool, missing_tag: str | None = None
+    ) -> MetadataWorkdir:
         data = ScmVersionData(
             tag="0.0",
             distance=3,
@@ -317,12 +319,20 @@ class TestStoredMetadata:
             tag_found=tag_found,
         )
         write_scm_version_data(tmp_path, data)
-        return MetadataWorkdir(tmp_path, config(missing_tag="fail"))
+        cfg = config() if missing_tag is None else config(missing_tag=missing_tag)
+        return MetadataWorkdir(tmp_path, cfg)
 
-    def test_a_stored_missing_tag_warns_instead_of_failing(
+    def test_an_explicit_fail_rejects_a_stored_missing_tag(
+        self, tmp_path: Path
+    ) -> None:
+        """A release job building wheels from a tagless sdist must not publish."""
+        workdir = self.stored(tmp_path, tag_found=False, missing_tag="fail")
+        with pytest.raises(ValueError, match="stored version metadata"):
+            workdir.get_scm_version()
+
+    def test_a_stored_missing_tag_warns_by_default(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Nothing can be repaired here, and a redistributor cannot change the level."""
         with caplog.at_level(logging.WARNING):
             version = self.stored(tmp_path, tag_found=False).get_scm_version()
         assert version is not None
@@ -333,7 +343,7 @@ class TestStoredMetadata:
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         with caplog.at_level(logging.WARNING):
-            self.stored(tmp_path, tag_found=True).get_scm_version()
+            self.stored(tmp_path, tag_found=True, missing_tag="fail").get_scm_version()
         assert warnings_logged(caplog) == []
 
 

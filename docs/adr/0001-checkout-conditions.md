@@ -107,9 +107,12 @@ the `on.shallow` default.  An explicit `on.shallow` still applies on top.
 
 - An unconfigured shallow clone no longer warns when describe found a tag.
 - An sdist records whether its version came from a tag.  Building from an
-  sdist whose metadata says it did not warns, and never fails: the checkout is
-  gone, and a redistributor rebuilding the sdist cannot change the upstream
-  level.
+  sdist whose metadata says it did not reports `missing_tag` at the configured
+  level, so a release job building wheels from that sdist fails under an
+  explicit `fail`.  Unset, it warns, or stays quiet with `fallback_version`.
+  The cost falls on redistributors rebuilding a development sdist whose
+  upstream sets `fail`: they cannot repair the checkout, and must override
+  the level, for example through `SETUPTOOLS_SCM_OVERRIDES_FOR_<DIST>`.
 - Tagless repositories now warn in the build log by default.  The warning goes
   through logging, not `warnings.warn`, so test suites running with
   `-W error` keep passing on tagless fixtures.  Shallow clones still use

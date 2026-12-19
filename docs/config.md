@@ -411,10 +411,8 @@ explicit level applies whenever the condition holds.
     `fallback_version`, or `0.0`.
     Default: warn in the build log, or stay quiet when `fallback_version` is
     set.  An explicit level applies even with `fallback_version`, including
-    a directory with no checkout at all.  A build
-    from an sdist whose stored metadata records a missing tag warns at most:
-    there is no checkout left to repair, and whoever rebuilds the sdist
-    cannot change the level.
+    a directory with no checkout at all, and an sdist whose stored metadata
+    records a missing tag.
 
 `on.shallow`
 :   The git clone is shallow.  Default: warn when `git describe` found no tag,

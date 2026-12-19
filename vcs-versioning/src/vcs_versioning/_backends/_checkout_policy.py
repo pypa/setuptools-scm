@@ -80,13 +80,6 @@ def with_note(findings: Iterable[Finding], note: str) -> list[Finding]:
     return [dataclasses.replace(f, message=f"{f.message}\n  {note}") for f in findings]
 
 
-def at_most_warn(finding: Finding) -> Finding:
-    """Lower a failing finding to a warning; others are unchanged."""
-    if finding.level is Severity.FAIL:
-        return dataclasses.replace(finding, level=Severity.WARN)
-    return finding
-
-
 NO_CHECKOUT_HINT = (
     "There is no checkout and no stored version metadata, so the version is the"
     " configured fallback_version."
