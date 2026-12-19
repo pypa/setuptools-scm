@@ -340,6 +340,26 @@ class TestShallow:
         assert (version.tag, version.distance) == (expected.tag, expected.distance)
 
     @pytest.mark.issue(1506)
+    def test_a_sibling_tag_on_head_does_not_exempt_the_clone(
+        self, monorepo: WorkDir, tmp_path: Path
+    ) -> None:
+        """Only this project's tag pattern counts for the exact-tag exemption."""
+        monorepo.create_tag("pkg-b-v3.0")
+        clone = tmp_path / "shallow"
+        monorepo(
+            [
+                *("git", "clone", "-q"),
+                *("--depth", "1"),
+                monorepo.cwd.as_uri(),
+                str(clone),
+            ]
+        )
+        shallow = WorkDir(clone)
+        shallow.configure_git_commands()
+        with pytest.raises(ValueError, match="distance would be wrong"):
+            project_version(shallow, tag_prefix="v", distance_scope=True)
+
+    @pytest.mark.issue(1506)
     def test_a_fetched_tag_on_head_exempts_the_clone(
         self, monorepo: WorkDir, tmp_path: Path
     ) -> None:

@@ -350,6 +350,14 @@ class TestConfiguredFallbackIsNotATag:
         assert version is not None
         assert not version.tag_found
 
+    def test_an_explicit_level_applies_without_a_checkout(self, tmp_path: Path) -> None:
+        """A release job run outside a checkout must not publish the fallback."""
+        cfg = config(fallback_version="1.2", missing_tag="fail")
+        with pytest.raises(ValueError, match="invented from 1.2"):
+            StaticWorkdir(tmp_path, cfg).get_scm_version()
+        with pytest.raises(ValueError, match="invented from 1.2"):
+            _fallbacks.fallback_version(tmp_path, cfg)
+
     def test_parentdir_name_counts_as_a_release(self, tmp_path: Path) -> None:
         release = tmp_path / "proj-1.2"
         release.mkdir()

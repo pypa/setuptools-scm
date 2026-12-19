@@ -250,10 +250,15 @@ class GitWorkdir(Workdir):
     def is_shallow(self) -> bool:
         return self.path.joinpath(".git/shallow").is_file()
 
-    def head_is_exact_tag(self) -> bool:
-        """True when HEAD points exactly at a tag (including lightweight tags)."""
+    def head_is_exact_tag(self, match: str | None = None) -> bool:
+        """True when HEAD points exactly at a tag (including lightweight tags).
+
+        *match* limits it to tags matching that glob, so that in a monorepo a
+        sibling project's tag on HEAD does not count.
+        """
+        match_args = [] if match is None else ["--match", match]
         res = self.run_git(
-            ["describe", "--exact-match", "--tags", "HEAD"],
+            ["describe", "--exact-match", "--tags", *match_args, "HEAD"],
         )
         return res.returncode == 0
 
@@ -742,7 +747,7 @@ def _shallow_distance(
     """
     if config.scm.git.scope_paths is None:
         return None
-    if not wd.is_shallow() or wd.head_is_exact_tag():
+    if not wd.is_shallow() or wd.head_is_exact_tag(config.tag.describe_match_glob()):
         return None
     level = _policy.level_for(config.on.shallow_distance, Severity.FAIL)
     return _policy.Finding(
@@ -815,7 +820,7 @@ def _git_parse_inner(
         GitFetch.UNSHALLOW in fetch
         and config.scm.git.scope_paths is not None
         and wd.is_shallow()
-        and not wd.head_is_exact_tag()
+        and not wd.head_is_exact_tag(config.tag.describe_match_glob())
     ):
         repair(unshallow=True)
     if pre_parse:

@@ -37,7 +37,7 @@ def level_for(chosen: Severity | None, default: Severity) -> Severity:
 
 
 MISSING_TAG_DIAGNOSTIC = (
-    "no version tag found in {path}, so the version was invented from 0.0 and"
+    "no version tag found in {path}, so the version was invented from {base} and"
     " does not correspond to any release.\n"
     "  {hint}\n"
     "Set fallback_version to choose the version, or on.missing_tag ="
@@ -65,7 +65,10 @@ def missing_tag(config: Configuration, path: object, hint: str | None) -> Findin
     """
     default = Severity.IGNORE if config.fallback_version is not None else Severity.WARN
     message = MISSING_TAG_DIAGNOSTIC.format(
-        path=path, hint=hint or NO_TAGS_HINT, location=config_location(config)
+        path=path,
+        base=config.fallback_version or "0.0",
+        hint=hint or NO_TAGS_HINT,
+        location=config_location(config),
     )
     return Finding(
         "missing_tag", level_for(config.on.missing_tag, default), message, True
@@ -83,6 +86,11 @@ def at_most_warn(finding: Finding) -> Finding:
         return dataclasses.replace(finding, level=Severity.WARN)
     return finding
 
+
+NO_CHECKOUT_HINT = (
+    "There is no checkout and no stored version metadata, so the version is the"
+    " configured fallback_version."
+)
 
 STORED_NO_TAG_HINT = (
     "The stored version metadata says the build that wrote it found no tag;"

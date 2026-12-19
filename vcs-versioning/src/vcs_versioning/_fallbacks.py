@@ -38,6 +38,9 @@ def fallback_version(root: _t.PathT, config: Configuration) -> ScmVersion | None
                 return meta(str(version), preformatted=True, config=config)
     if config.fallback_version is not None:
         log.debug("FALLBACK %s", config.fallback_version)
+        from ._backends import _checkout_policy as _policy
+
+        _policy.report([_policy.missing_tag(config, root, _policy.NO_CHECKOUT_HINT)])
         return meta(
             config.fallback_version, preformatted=True, config=config, tag_found=False
         )
