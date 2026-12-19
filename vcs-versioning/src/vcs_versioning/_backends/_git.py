@@ -240,6 +240,10 @@ class GitWorkdir(Workdir):
             return None
 
     def is_shallow(self) -> bool:
+        # In a linked worktree or submodule .git is a file, so ask git
+        res = self.run_git(["rev-parse", "--is-shallow-repository"])
+        if res.returncode == 0 and res.stdout.strip() in ("true", "false"):
+            return res.stdout.strip() == "true"
         return self.path.joinpath(".git/shallow").is_file()
 
     def head_is_exact_tag(self) -> bool:
