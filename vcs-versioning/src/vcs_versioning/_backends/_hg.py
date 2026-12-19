@@ -357,7 +357,9 @@ class HgWorkdir(Workdir):
                     tag_found=tag_found,
                 )
             else:
-                return meta(tag, config=config, node_date=node_date)
+                return meta(
+                    tag, config=config, node_date=node_date, tag_found=tag_found
+                )
 
         except ValueError:
             # unpacking failed, old hg

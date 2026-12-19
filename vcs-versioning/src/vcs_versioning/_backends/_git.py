@@ -804,14 +804,12 @@ def _git_parse_inner(
     fetch_failures: list[str] = []
     fetched: list[bool] = []
 
-    def repair(*, unshallow: bool) -> bool:
+    def repair(*, unshallow: bool) -> None:
         fetched.append(True)
         problem = wd.fetch(unshallow=unshallow, tags=want_tags)
-        if problem is None:
-            return True
-        log.debug("%s", problem)
-        fetch_failures.append(problem)
-        return False
+        if problem is not None:
+            log.debug("%s", problem)
+            fetch_failures.append(problem)
 
     if (
         GitFetch.UNSHALLOW in fetch
@@ -824,17 +822,26 @@ def _git_parse_inner(
         pre_parse(wd)
 
     findings: list[_policy.Finding] = []
-    if (scoped := _shallow_distance(wd, config)) is not None:
-        findings.append(scoped)
-    if (submodules := wd.uninitialized_submodules()) is not None:
-        level = _policy.level_for(config.on.missing_submodules, Severity.IGNORE)
-        findings.append(_policy.Finding("missing_submodules", level, submodules))
+    submodule_level = _policy.level_for(config.on.missing_submodules, Severity.IGNORE)
+    if submodule_level is not Severity.IGNORE and (
+        (submodules := wd.uninitialized_submodules()) is not None
+    ):
+        findings.append(
+            _policy.Finding("missing_submodules", submodule_level, submodules)
+        )
 
     version = version_from_describe(wd, config, describe_command)
     if version is None and not fetched:
         unshallow = GitFetch.UNSHALLOW in fetch and wd.is_shallow()
-        if (unshallow or want_tags) and repair(unshallow=unshallow):
+        if unshallow or want_tags:
+            # describe again even if the fetch failed: git can exit non-zero
+            # after updating some tags, such as when it refuses to clobber one
+            repair(unshallow=unshallow)
             version = version_from_describe(wd, config, describe_command)
+
+    # after every repair: a fetched tag can put HEAD exactly on it
+    if (scoped := _shallow_distance(wd, config)) is not None:
+        findings.append(scoped)
 
     if wd.is_shallow():
         # an unset level stays quiet when describe found a tag (#1241); a

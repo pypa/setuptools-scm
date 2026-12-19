@@ -339,6 +339,29 @@ class TestShallow:
         assert not (shallow.cwd / ".git" / "shallow").exists()
         assert (version.tag, version.distance) == (expected.tag, expected.distance)
 
+    @pytest.mark.issue(1506)
+    def test_a_fetched_tag_on_head_exempts_the_clone(
+        self, monorepo: WorkDir, tmp_path: Path
+    ) -> None:
+        """Judged after the repair: the fetch put HEAD exactly on its tag."""
+        monorepo.create_tag("v2.0")
+        clone = tmp_path / "shallow"
+        monorepo(
+            [
+                *("git", "clone", "-q", "--no-tags"),
+                *("--depth", "1"),
+                monorepo.cwd.as_uri(),
+                str(clone),
+            ]
+        )
+        shallow = WorkDir(clone)
+        shallow.configure_git_commands()
+        version = project_version(
+            shallow, distance_scope=True, fetch=[_git.GitFetch.TAGS]
+        )
+        assert str(version.tag) == "2.0"
+        assert version.distance == 0
+
 
 class TestUnsupportedWorkdir:
     def test_hg_git_refuses_rather_than_counting_zero(self) -> None:

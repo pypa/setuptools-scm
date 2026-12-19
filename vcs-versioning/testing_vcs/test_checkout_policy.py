@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -242,6 +244,21 @@ class TestFetch:
             parse(wd.cwd, config(fetch=["tags"], missing_tag="ignore"))
         assert warnings_logged(caplog) == []
 
+    def test_a_failed_fetch_still_uses_the_tags_it_got(
+        self, upstream: WorkDir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """git can exit non-zero after updating some tags."""
+        full = clone(upstream, tmp_path / "c", "--no-tags")
+        fetch = _git.GitWorkdir.fetch
+
+        def partial(self: _git.GitWorkdir, *, unshallow: bool, tags: bool) -> str:
+            fetch(self, unshallow=unshallow, tags=tags)
+            return "git fetch --tags failed: would clobber existing tag"
+
+        monkeypatch.setattr(_git.GitWorkdir, "fetch", partial)
+        version = parse(full, config(fetch=["tags"], missing_tag="fail"))
+        assert version.tag_found
+
     def test_a_fetch_timeout_applies_the_level(
         self, wd: WorkDir, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -264,6 +281,17 @@ def warnings_logged(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 class TestMercurial:
+    def test_a_rejected_tag_is_not_found(self, tmp_path: Path) -> None:
+        """The return for "only .hgtags changed since the tag" kept the default."""
+        hg = WorkDir(tmp_path).setup_hg()
+        hg.commit_testfile()
+        hg("hg tag 1.0")
+        cfg = Configuration(root=str(tmp_path))
+        cfg.tag.regex = re.compile(r"^release-(?P<version>.+)$")
+        cfg.on = OnConfiguration(missing_tag=Severity.FAIL)
+        with pytest.raises(ValueError, match="no version tag found"):
+            _hg.parse(str(tmp_path), cfg)
+
     def test_parse_applies_missing_tag(self, tmp_path: Path) -> None:
         """The exported parse() must not skip the check get_scm_version() makes."""
         hg = WorkDir(tmp_path).setup_hg()
@@ -331,6 +359,18 @@ class TestConfiguredFallbackIsNotATag:
         assert version.tag_found
 
 
+class TestScmVersionConstructor:
+    def test_time_keeps_its_position(self) -> None:
+        """tag_found is last so positional callers passing time keep working."""
+        when = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        cfg = Configuration()
+        version = ScmVersion(
+            cfg.version_cls("1.0"), cfg, 0, None, False, False, None, None, when
+        )
+        assert version.time == when
+        assert version.tag_found
+
+
 class TestMissingSubmodules:
     @pytest.fixture
     def declared(self, wd: WorkDir) -> WorkDir:
@@ -346,3 +386,14 @@ class TestMissingSubmodules:
     def test_explicit_fail(self, declared: WorkDir) -> None:
         with pytest.raises(ValueError, match="not initialized"):
             parse(declared.cwd, config(missing_submodules="fail"))
+
+    def test_ignore_skips_the_status_query(
+        self, declared: WorkDir, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An ignored level cannot change the outcome, so no subprocess for it."""
+
+        def unexpected(self: _git.GitWorkdir) -> str | None:
+            raise AssertionError("submodule status queried at level ignore")
+
+        monkeypatch.setattr(_git.GitWorkdir, "uninitialized_submodules", unexpected)
+        assert parse(declared.cwd, config()).tag_found
