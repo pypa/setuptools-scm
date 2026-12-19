@@ -113,6 +113,16 @@ class MetadataWorkdir(FallbackWorkdir):
                 self.metadata_dir,
             )
             return None
+        if not data.tag_found:
+            from ._backends import _checkout_policy as _policy
+
+            _policy.report(
+                [
+                    _policy.missing_tag(
+                        self.config, self.metadata_dir, _policy.STORED_NO_TAG_HINT
+                    )
+                ]
+            )
         return meta(
             tag=tag,
             distance=data.distance,
@@ -121,6 +131,7 @@ class MetadataWorkdir(FallbackWorkdir):
             branch=data.branch,
             config=self.config,
             node_date=node_date,
+            tag_found=data.tag_found,
         )
 
     def list_tracked_files(self, path: Path | str = "") -> list[str]:
@@ -203,7 +214,17 @@ class StaticWorkdir(FallbackWorkdir):
                     return meta(str(version), preformatted=True, config=config)
         if config.fallback_version is not None:
             log.debug("FALLBACK %s", config.fallback_version)
-            return meta(config.fallback_version, preformatted=True, config=config)
+            from ._backends import _checkout_policy as _policy
+
+            _policy.report(
+                [_policy.missing_tag(config, self.path, _policy.NO_CHECKOUT_HINT)]
+            )
+            return meta(
+                config.fallback_version,
+                preformatted=True,
+                config=config,
+                tag_found=False,
+            )
         return None
 
     def list_tracked_files(self, path: Path | str = "") -> list[str]:

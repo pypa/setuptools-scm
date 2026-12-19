@@ -70,6 +70,7 @@ class ConfigOverridesDict(TypedDict, total=False):
     search_parent_directories: bool
     parent: _t.PathT | None
     scm: dict[str, Any]  # Nested SCM configuration
+    on: dict[str, str]  # on.* levels (#1506); replaces the whole table
 
 
 PRETEND_KEY = "SETUPTOOLS_SCM_PRETEND_VERSION"
