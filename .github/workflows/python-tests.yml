@@ -133,7 +133,7 @@ jobs:
       - name: Install the latest version of uv
         # zizmor: ignore[cache-poisoning] test-only job; the published artifacts
         # come from `package`, which builds without uv and without any cache
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Setup MSYS2
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         if: matrix.python_version == 'msys2'
@@ -238,7 +238,7 @@ jobs:
       - name: Install the latest version of uv
         # zizmor: ignore[cache-poisoning] test-only job; the published artifacts
         # come from `package`, which builds without uv and without any cache
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Download setuptools-scm packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -273,7 +273,7 @@ jobs:
       - name: Install the latest version of uv
         # zizmor: ignore[cache-poisoning] test-only job; the published artifacts
         # come from `package`, which builds without uv and without any cache
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Download vcs-versioning packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
