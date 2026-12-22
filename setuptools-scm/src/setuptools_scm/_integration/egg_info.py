@@ -74,8 +74,13 @@ class _ScmManifestMaker(manifest_maker):
 
 
 def _normalize_tracked_files(files: list[str]) -> list[str]:
-    """Convert absolute paths to CWD-relative paths for portable metadata."""
-    cwd = os.getcwd()
+    """Convert absolute paths to CWD-relative paths for portable metadata.
+
+    The files are listed below the resolved project root, so the CWD has to be
+    resolved as well.  On Windows it may be on a mapped drive, whose resolved
+    path is on another mount (#1593).
+    """
+    cwd = os.path.realpath(os.getcwd())
     return [os.path.relpath(f, cwd) if os.path.isabs(f) else f for f in files]
 
 
