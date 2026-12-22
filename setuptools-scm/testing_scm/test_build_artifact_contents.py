@@ -17,7 +17,9 @@ import sys
 import tarfile
 import zipfile
 
+from collections.abc import Iterator
 from pathlib import Path
+from string import ascii_uppercase
 from textwrap import dedent
 
 import pytest
@@ -259,3 +261,35 @@ def test_subdirectory_project_writes_the_file_list(
     sdist, _ = _build(project)
 
     assert "demo_pkg.egg-info/scm_file_list.json" in sdist
+
+
+@pytest.fixture
+def mapped_drive(wd: WorkDir) -> Iterator[Path]:
+    """Map a free drive letter to the checkout, like a mapped network drive."""
+    for letter in reversed(ascii_uppercase):
+        # subst refuses letters that are already in use
+        if run(["subst", f"{letter}:", str(wd.cwd)], wd.cwd).returncode == 0:
+            break
+    else:
+        pytest.skip("no free drive letter")
+    try:
+        yield Path(f"{letter}:/")
+    finally:
+        run(["subst", f"{letter}:", "/D"], wd.cwd)
+
+
+@pytest.mark.issue(1593)
+@pytest.mark.skipif(sys.platform != "win32", reason="drive letters are windows only")
+def test_build_from_mapped_drive(
+    wd: WorkDir, monkeypatch: pytest.MonkeyPatch, mapped_drive: Path
+) -> None:
+    """The working directory may sit on a different mount than the real path."""
+    wd.setup_git(monkeypatch)
+    _write_project(wd)
+    wd.add_and_commit()
+    wd.create_tag("v1.0.0")
+
+    sdist, wheel = _build(mapped_drive)
+
+    assert TRACKED_DATA in sdist
+    assert TRACKED_DATA in wheel
