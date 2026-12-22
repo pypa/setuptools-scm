@@ -8,7 +8,7 @@ import re
 import shlex
 import sys
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timezone
 from enum import Enum
 from os.path import samefile
@@ -361,13 +361,64 @@ def _strict_match_glob(prefix: str) -> str:
     return f"{prefix}*[0-9]*.*[0-9]*"
 
 
-def _describe_outcome(output: str, config: Configuration) -> str:
+def _diagnostic_meta_kwargs(wd: GitQueryable) -> dict[str, object]:
+    """Collect optional branch/date metadata from *wd* for diagnostic formatting."""
+    meta_kw: dict[str, object] = {}
+    get_branch = getattr(wd, "get_branch", None)
+    if callable(get_branch):
+        try:
+            meta_kw["branch"] = get_branch()
+        except Exception as exc:
+            log.debug("failed to read branch for diagnostic: %s", exc)
+    get_head_date = getattr(wd, "get_head_date", None)
+    if callable(get_head_date):
+        try:
+            node_date = get_head_date()
+            if node_date is None:
+                is_dirty = getattr(wd, "is_dirty", None)
+                get_dirty_tag_date = getattr(wd, "get_dirty_tag_date", None)
+                if callable(is_dirty) and is_dirty() and callable(get_dirty_tag_date):
+                    node_date = get_dirty_tag_date()
+            if node_date is None:
+                node_date = datetime.now(timezone.utc).date()
+            meta_kw["node_date"] = node_date
+        except Exception as exc:
+            log.debug("failed to read commit date for diagnostic: %s", exc)
+    return meta_kw
+
+
+def _describe_outcome(
+    output: str,
+    config: Configuration,
+    *,
+    wd: GitQueryable | None = None,
+    extra_meta: Mapping[str, object] | None = None,
+) -> str:
     """Render what a ``git describe`` *output* would yield as a version."""
     if not output.strip():
         return version_outcome(config, None)
 
     tag, distance, node, dirty = _git_parse_describe(output.strip())
-    return version_outcome(config, tag, distance=distance, dirty=dirty, node=node)
+    if (
+        isinstance(wd, GitWorkdir)
+        and config.scm.git.scope_paths is not None
+        and wd.supports_distance_scope
+    ):
+        try:
+            paths = resolve_scope_paths(wd, config)
+            if paths is not None:
+                distance = wd.count_nodes_in_scope(paths, since=tag)
+                dirty = wd.is_dirty_in_scope(paths)
+        except Exception as exc:
+            log.debug("failed to compute scoped distance for diagnostic: %s", exc)
+    meta_kw: dict[str, object] = {
+        "distance": distance,
+        "dirty": dirty,
+        "node": node,
+    }
+    if extra_meta:
+        meta_kw.update(extra_meta)
+    return version_outcome(config, tag, **meta_kw)
 
 
 def _warn_if_strict_would_differ(
@@ -379,7 +430,8 @@ def _warn_if_strict_would_differ(
     unless the strict glob would pick a different tag, so that projects the
     future default cannot affect are never nagged.
     """
-    permissive_tag = _describe_tag(permissive.stdout)
+    permissive_stdout = "" if permissive.returncode else permissive.stdout
+    permissive_tag = _describe_tag(permissive_stdout)
     strict_glob = _strict_match_glob(config.tag.prefix)
 
     if permissive_tag is None:
@@ -392,11 +444,13 @@ def _warn_if_strict_would_differ(
         return
 
     strict = wd.run_git(make_describe_command(strict_glob)[1:])
+    strict_stdout = "" if strict.returncode else strict.stdout
+    extra_meta = _diagnostic_meta_kwargs(wd)
     report_once(
-        f"strict-divergence:{wd.path}:{permissive_tag}:{_describe_tag(strict.stdout)}",
+        f"strict-divergence:{wd.path}:{permissive_tag}:{_describe_tag(strict_stdout)}",
         STRICT_DIAGNOSTIC,
-        _describe_outcome(permissive.stdout, config),
-        _describe_outcome(strict.stdout, config),
+        _describe_outcome(permissive_stdout, config, wd=wd, extra_meta=extra_meta),
+        _describe_outcome(strict_stdout, config, wd=wd, extra_meta=extra_meta),
         config_location(config),
     )
 
@@ -411,24 +465,28 @@ def _warn_if_describe_command_overrides_strict(
     is deliberately not mentioned: it still strips the prefix before version
     parsing, so combining it with ``describe_command`` is legitimate.
     """
-    strict_glob = _strict_match_glob(config.tag.prefix)
-    strict = wd.run_git(make_describe_command(strict_glob)[1:])
-    strict_tag = _describe_tag(strict.stdout)
-    describe_tag = _describe_tag(describe_res.stdout)
-    if strict_tag == describe_tag:
+    match_glob = config.tag.describe_match_glob()
+    configured = wd.run_git(make_describe_command(match_glob)[1:])
+    configured_stdout = "" if configured.returncode else configured.stdout
+    describe_stdout = "" if describe_res.returncode else describe_res.stdout
+    configured_tag = _describe_tag(configured_stdout)
+    describe_tag = _describe_tag(describe_stdout)
+    if configured_tag == describe_tag:
         return
 
+    extra_meta = _diagnostic_meta_kwargs(wd)
     report_once(
-        f"describe-overrides-strict:{wd.path}:{describe_tag}:{strict_tag}",
+        f"describe-overrides-strict:{wd.path}:{config.tag.strict}"
+        f":{describe_tag}:{configured_tag}",
         "scm.git.describe_command takes precedence over tag.strict, and they"
         " disagree for this repository:\n"
         "  describe_command gives:      %s\n"
         "  tag.strict = %s would give: %s\n"
         "Drop tag.strict, or drop describe_command and let tag.prefix/tag.strict"
         " build the match pattern, in %s.",
-        _describe_outcome(describe_res.stdout, config),
+        _describe_outcome(describe_stdout, config, wd=wd, extra_meta=extra_meta),
         str(config.tag.strict).lower(),
-        _describe_outcome(strict.stdout, config),
+        _describe_outcome(configured_stdout, config, wd=wd, extra_meta=extra_meta),
         config_location(config),
     )
 
