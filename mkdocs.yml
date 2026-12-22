@@ -9,6 +9,10 @@ nav:
   - extending.md
   - overrides.md
   - integrators.md
+  - Design decisions:
+    - adr/index.md
+    - adr/0001-checkout-conditions.md
+    - adr/0001a-specification-styles.md
   - changelog.md
 theme:
   name: material

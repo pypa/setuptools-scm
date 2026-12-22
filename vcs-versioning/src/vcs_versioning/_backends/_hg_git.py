@@ -118,6 +118,17 @@ class GitWorkdirHgClient(GitWorkdir, HgWorkdir):
     def fetch_shallow(self) -> None:
         pass
 
+    def fetch(self, *, unshallow: bool, tags: bool) -> str | None:
+        return "an hg-git checkout is fetched through mercurial, not git"
+
+    def has_tags(self) -> bool:
+        """Ask hg: ``run_git`` pins ``--git-dir`` to a ``.git`` hg lacks."""
+        res = self.run_hg(["tags", "-T", "{tag}\n"])
+        return bool({line for line in res.stdout.split() if line != "tip"})
+
+    def uninitialized_submodules(self) -> str | None:
+        return None
+
     def get_hg_node(self) -> str | None:
         res = self.run_hg(["log", "-r", ".", "-T", "{node}"])
         if res.returncode:
