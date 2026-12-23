@@ -165,12 +165,15 @@ def test_version_from_git(wd: WorkDir) -> None:
     assert wd.get_version() == "17.33.0rc0"
 
     # custom normalization
-    assert wd.get_version(normalize=False) == "17.33.0-rc"
-    assert wd.get_version(version_cls=NonNormalizedVersion) == "17.33.0-rc"
-    assert (
-        wd.get_version(version_cls="vcs_versioning.NonNormalizedVersion")
-        == "17.33.0-rc"
-    )
+    with pytest.warns(DeprecationWarning, match="normalize=False"):
+        assert wd.get_version(normalize=False) == "17.33.0-rc"
+    with pytest.warns(DeprecationWarning, match="NonNormalizedVersion"):
+        assert wd.get_version(version_cls=NonNormalizedVersion) == "17.33.0-rc"
+    with pytest.warns(DeprecationWarning, match="NonNormalizedVersion"):
+        assert (
+            wd.get_version(version_cls="vcs_versioning.NonNormalizedVersion")
+            == "17.33.0-rc"
+        )
 
 
 def test_unicode_version_scheme(wd: WorkDir) -> None:

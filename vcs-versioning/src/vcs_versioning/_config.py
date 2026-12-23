@@ -22,8 +22,8 @@ from . import _types as _t
 from ._overrides import read_toml_overrides
 from ._paths import resolve_paths
 from ._pyproject_reading import PyProjectData, get_args_for_pyproject, read_pyproject
+from ._version_cls import NonNormalizedVersion, _validate_version_cls
 from ._version_cls import Version as _Version
-from ._version_cls import _validate_version_cls
 from ._version_cls import _Version as _VersionAlias
 
 log = logging.getLogger(__name__)
@@ -390,6 +390,15 @@ class Configuration:
         tag_regex: str | Pattern[str] | None,
         git_describe_command: _t.CMD_TYPE | None,
     ) -> None:
+        if self.version_cls is NonNormalizedVersion:
+            warnings.warn(
+                "normalize=False and version_cls=NonNormalizedVersion are deprecated. "
+                "Remove the setting to use normalized package versions. "
+                "See https://github.com/pypa/setuptools-scm/issues/1409.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+
         # Handle deprecated top-level tag_regex
         if tag_regex is not None and not isinstance(tag_regex, _TagRegexDescriptor):
             is_from_dataclasses = _is_called_from_dataclasses()
