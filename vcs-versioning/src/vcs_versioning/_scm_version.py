@@ -240,7 +240,12 @@ class ScmVersion:
 
     def __post_init__(self) -> None:
         if self.time is _UNSET_TIME:
-            self.time = _time_from_source_date_epoch(self.config.env.source_date_epoch)
+            if self.config._env is not None:
+                self.time = _time_from_source_date_epoch(
+                    self.config._env.source_date_epoch
+                )
+            else:
+                self.time = _source_epoch_or_utc_now()
 
     @property
     def exact(self) -> bool:
