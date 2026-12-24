@@ -13,7 +13,7 @@ import sys
 import warnings
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 if sys.version_info >= (3, 10):
     from typing import Concatenate, ParamSpec
@@ -209,6 +209,9 @@ def _time_from_source_date_epoch(source_date_epoch: int | None) -> datetime:
     return datetime.now(timezone.utc)
 
 
+_UNSET_TIME: datetime = cast("datetime", object())
+
+
 @dataclasses.dataclass
 class ScmVersion:
     """represents a parsed version from scm"""
@@ -229,11 +232,15 @@ class ScmVersion:
     """the branch name if any"""
     node_date: date | None = None
     """the date of the commit if available"""
-    time: datetime = dataclasses.field(default_factory=_source_epoch_or_utc_now)
+    time: datetime = dataclasses.field(default=_UNSET_TIME)
     """the current time or source epoch time
     only set for unit-testing version schemes
-    for real usage it must be `now(utc)` or `SOURCE_EPOCH`
+    for real usage it must be `now(utc)` or `SOURCE_DATE_EPOCH`
     """
+
+    def __post_init__(self) -> None:
+        if self.time is _UNSET_TIME:
+            self.time = _time_from_source_date_epoch(self.config.env.source_date_epoch)
 
     @property
     def exact(self) -> bool:
