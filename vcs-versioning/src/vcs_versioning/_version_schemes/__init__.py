@@ -94,6 +94,8 @@ def format_version(version: ScmVersion) -> str:
     """
     log.debug("scm version %s", version)
     log.debug("config %s", version.config)
+    if version.recorded_version is not None:
+        return version.recorded_version
     if version.preformatted:
         return str(version.tag)
 

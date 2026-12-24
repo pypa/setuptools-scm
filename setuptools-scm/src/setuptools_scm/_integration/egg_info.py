@@ -202,6 +202,7 @@ class ScmEggInfoMixin(_MixinBase):
             return
 
         try:
+            from vcs_versioning._scm_metadata import SCM_VERSION_FILENAME
             from vcs_versioning._scm_metadata import scm_version_data_from_scm_version
             from vcs_versioning._scm_metadata import write_scm_file_list
             from vcs_versioning._scm_metadata import write_scm_version_data
@@ -212,6 +213,10 @@ class ScmEggInfoMixin(_MixinBase):
             if scm_version is not None and not scm_version.preformatted:
                 version_data = scm_version_data_from_scm_version(scm_version)
                 write_scm_version_data(egg_info_dir, version_data)
+            else:
+                # an earlier build's file would ship in the sdist and
+                # contradict its version
+                (egg_info_dir / SCM_VERSION_FILENAME).unlink(missing_ok=True)
 
             tracked = _get_tracked_files(data)
             if tracked:

@@ -608,3 +608,52 @@ class TestDiscoverFileWorkdir:
 
         assert result is not None
         assert result.project_path == "a/b"
+
+
+class TestRecordedVersion:
+    """An sdist's PKG-INFO decides the version, SCM metadata only adds to it."""
+
+    PKG_INFO = "Metadata-Version: 2.1\nName: pkg\nVersion: 2.0\n"
+    ARCHIVAL = (
+        "node: 1234567890123456789012345678901234567890\n"
+        "node-date: 2026-12-01T00:00:00+00:00\n"
+        "describe-name: v1.0-3-g1234567\n"
+    )
+    SCM_VERSION = (
+        '{"tag": "1.0", "distance": 3, "node": "g1234567", "dirty": true,'
+        ' "branch": "main", "node_date": "2026-12-01"}'
+    )
+
+    @pytest.fixture(params=["scm_version.json", ".git_archival.txt"])
+    def workdir(
+        self, request: pytest.FixtureRequest, tmp_path: Path
+    ) -> MetadataWorkdir | ArchivedWorkdir:
+        config = Configuration()
+        if request.param == "scm_version.json":
+            (tmp_path / request.param).write_text(self.SCM_VERSION, encoding="utf-8")
+            return MetadataWorkdir(path=tmp_path, _config=config)
+        (tmp_path / request.param).write_text(self.ARCHIVAL, encoding="utf-8")
+        return ArchivedWorkdir(path=tmp_path, _config=config)
+
+    @pytest.mark.issue(1595)
+    def test_pkginfo_version_wins_and_scm_details_stay(
+        self, workdir: MetadataWorkdir | ArchivedWorkdir
+    ) -> None:
+        (workdir.path / "PKG-INFO").write_text(self.PKG_INFO, encoding="utf-8")
+        version = workdir.get_scm_version()
+        assert version is not None
+        assert version.format() == "2.0"
+        assert str(version.tag) == "1.0"
+        assert version.distance == 3
+        assert version.node == "g1234567"
+
+    @pytest.mark.parametrize("pkg_info", [None, "Name: pkg\nVersion: UNKNOWN\n"])
+    def test_inferred_without_a_recorded_version(
+        self, workdir: MetadataWorkdir | ArchivedWorkdir, pkg_info: str | None
+    ) -> None:
+        if pkg_info is not None:
+            (workdir.path / "PKG-INFO").write_text(pkg_info, encoding="utf-8")
+        version = workdir.get_scm_version()
+        assert version is not None
+        assert version.recorded_version is None
+        assert version.format().startswith("1.1.dev3+g1234567")
