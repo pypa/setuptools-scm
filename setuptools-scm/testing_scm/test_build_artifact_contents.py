@@ -351,7 +351,10 @@ def test_commit_id_survives_rebuild_from_src_layout_sdist(
     extracted = wd.cwd / "extracted"
     extracted.mkdir()
     with tarfile.open(dist / sdist_name) as tar:
-        tar.extractall(extracted, filter="data")
+        if sys.version_info >= (3, 12):  # the extraction filter landed in 3.12
+            tar.extractall(extracted, filter="data")
+        else:
+            tar.extractall(extracted)
     project = next(extracted.iterdir())
 
     wheel_code = (
