@@ -88,6 +88,65 @@ class TestEggInfoDiscovery:
         assert files == ["mypkg/__init__.py", "mypkg/core.py"]
 
 
+class TestNestedEggInfoDiscovery:
+    """Below the root, only an sdist's own egg-info counts (#1595)."""
+
+    PKG_INFO = "Metadata-Version: 2.1\nName: mypkg\nVersion: 1.0.0\n"
+
+    @staticmethod
+    def _write_egg_info(directory: Path, pkg_info: str) -> Path:
+        directory.mkdir(parents=True)
+        (directory / "PKG-INFO").write_text(pkg_info, encoding="utf-8")
+        write_scm_version_data(
+            directory,
+            ScmVersionData(
+                tag="1.0.0",
+                distance=0,
+                node="gabc1234",
+                dirty=False,
+                branch="main",
+                node_date=None,
+            ),
+        )
+        return directory
+
+    @pytest.mark.issue(1595)
+    @pytest.mark.parametrize("package_root", ["src", "lib", "python/src"])
+    def test_found_in_any_package_root(self, tmp_path: Path, package_root: str) -> None:
+        from setuptools_scm._integration._discover import discover_egg_info_metadata
+
+        (tmp_path / "PKG-INFO").write_text(self.PKG_INFO, encoding="utf-8")
+        egg_info = self._write_egg_info(
+            tmp_path / package_root / "mypkg.egg-info", self.PKG_INFO
+        )
+        result = discover_egg_info_metadata(tmp_path, config=Configuration())
+        assert result is not None
+        assert result.path == tmp_path
+        assert result.metadata_dir == egg_info
+
+    @pytest.mark.issue(1595)
+    @pytest.mark.parametrize(
+        "other", [("mypkg", "vendored"), ("1.0.0", "0.9")], ids=["name", "version"]
+    )
+    def test_foreign_egg_info_is_ignored(
+        self, tmp_path: Path, other: tuple[str, str]
+    ) -> None:
+        from setuptools_scm._integration._discover import discover_egg_info_metadata
+
+        (tmp_path / "PKG-INFO").write_text(self.PKG_INFO, encoding="utf-8")
+        self._write_egg_info(
+            tmp_path / "src" / "other.egg-info", self.PKG_INFO.replace(*other)
+        )
+        assert discover_egg_info_metadata(tmp_path, config=Configuration()) is None
+
+    @pytest.mark.issue(1595)
+    def test_leftover_in_a_working_tree_is_ignored(self, tmp_path: Path) -> None:
+        from setuptools_scm._integration._discover import discover_egg_info_metadata
+
+        self._write_egg_info(tmp_path / "src" / "mypkg.egg-info", self.PKG_INFO)
+        assert discover_egg_info_metadata(tmp_path, config=Configuration()) is None
+
+
 class TestScmMetadataRoundTrip:
     def test_write_and_read_version_data(self, tmp_path: Path) -> None:
         data = ScmVersionData(

@@ -550,6 +550,11 @@ accordingly.
 3. `.git_archival.txt` files (Git archives, see subsection below)
 4. `PKG-INFO`
 
+When building from an sdist, the version in its `PKG-INFO` is final: metadata
+from the other sources only adds details such as the commit id. Version schemes
+do not run again, so a wheel built from an sdist always has the sdist's version.
+`SETUPTOOLS_SCM_PRETEND_VERSION` still overrides it.
+
 
 ### Git archives
 

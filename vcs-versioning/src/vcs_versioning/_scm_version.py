@@ -234,6 +234,10 @@ class ScmVersion:
     only set for unit-testing version schemes
     for real usage it must be `now(utc)` or `SOURCE_EPOCH`
     """
+    recorded_version: str | None = None
+    """the version already published for this source, taken from an sdist's
+    ``PKG-INFO``; formatting returns it verbatim instead of running the schemes
+    """
 
     @property
     def exact(self) -> bool:

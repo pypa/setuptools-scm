@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from datetime import date
 from pathlib import Path
@@ -23,6 +23,27 @@ if TYPE_CHECKING:
     from ._config import Configuration
 
 log = logging.getLogger(__name__)
+
+
+def _read_recorded_version(path: Path) -> str | None:
+    """Return the ``PKG-INFO`` version of the sdist at *path*, if it is one."""
+    pkginfo = path / "PKG-INFO"
+    if not pkginfo.is_file():
+        return None
+    version = data_from_mime(pkginfo).get("Version", "UNKNOWN")
+    return None if version == "UNKNOWN" else version
+
+
+def _with_recorded_version(version: ScmVersion | None, path: Path) -> ScmVersion | None:
+    """Pin *version* to the one the sdist at *path* was published as.
+
+    Inferring again can disagree with the sdist: the metadata may be left over
+    from an earlier build, a pretended version leaves no trace in it, and dirty
+    versions embed the current date (:issue:`1595`).
+    """
+    if version is None:
+        return None
+    return replace(version, recorded_version=_read_recorded_version(path))
 
 
 @dataclass()
@@ -113,7 +134,7 @@ class MetadataWorkdir(FallbackWorkdir):
                 self.metadata_dir,
             )
             return None
-        return meta(
+        version = meta(
             tag=tag,
             distance=data.distance,
             node=data.node,
@@ -122,6 +143,7 @@ class MetadataWorkdir(FallbackWorkdir):
             config=self.config,
             node_date=node_date,
         )
+        return _with_recorded_version(version, self.path)
 
     def list_tracked_files(self, path: Path | str = "") -> list[str]:
         assert self.metadata_dir is not None
@@ -150,7 +172,7 @@ class ArchivedWorkdir(FallbackWorkdir):
             archival = self.archival_path / name
             if archival.is_file():
                 data = data_from_mime(archival)
-                return parser(data, self.config)
+                return _with_recorded_version(parser(data, self.config), self.path)
         return None
 
     def list_tracked_files(self, path: Path | str = "") -> list[str]:
@@ -171,12 +193,8 @@ class PkgInfoWorkdir(FallbackWorkdir):
     discovery_priority: ClassVar[int] = 30  # a flat preformatted version only
 
     def get_scm_version(self) -> ScmVersion | None:
-        pkginfo = self.path / "PKG-INFO"
-        if not pkginfo.is_file():
-            return None
-        data = data_from_mime(pkginfo)
-        version_str = data.get("Version", "UNKNOWN")
-        if version_str == "UNKNOWN":
+        version_str = _read_recorded_version(self.path)
+        if version_str is None:
             return None
         return meta(version_str, preformatted=True, config=self.config)
 
