@@ -293,3 +293,82 @@ def test_build_from_mapped_drive(
 
     assert TRACKED_DATA in sdist
     assert TRACKED_DATA in wheel
+
+
+SRC_LAYOUT_PYPROJECT = dedent("""\
+    [build-system]
+    requires = ["setuptools>=61", "setuptools-scm"]
+    build-backend = "setuptools.build_meta"
+
+    [project]
+    name = "demo-pkg"
+    dynamic = ["version"]
+
+    [tool.setuptools.packages.find]
+    where = ["src"]
+
+    [tool.setuptools_scm]
+    version_file = "src/demo_pkg/_version.py"
+""")
+
+
+def _commit_id_line(version_file: str) -> str:
+    for line in version_file.splitlines():
+        if line.startswith("__commit_id__ ="):
+            return line
+    raise AssertionError(f"no commit id in version file:\n{version_file}")
+
+
+@pytest.mark.issue(1595)
+def test_commit_id_survives_rebuild_from_src_layout_sdist(
+    wd: WorkDir, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wheel rebuilt from a src layout sdist keeps the recorded commit id.
+
+    setuptools writes ``demo_pkg.egg-info`` under ``src/`` for this layout,
+    and the wheel build reads the metadata back from the extracted sdist.
+    """
+    wd.setup_git(monkeypatch)
+    wd.write("pyproject.toml", SRC_LAYOUT_PYPROJECT)
+    wd.write("src/demo_pkg/__init__.py", "")
+    wd.add_and_commit()
+    wd.create_tag("v1.0.0")
+
+    dist = wd.cwd / "dist"
+    dist.mkdir()
+    sdist_code = (
+        "from setuptools import build_meta\n"
+        "print('SDIST', build_meta.build_sdist('dist'))\n"
+    )
+    result = run([sys.executable, "-c", sdist_code], wd.cwd)
+    assert result.returncode == 0, f"build failed\n{result.stdout}\n{result.stderr}"
+
+    sdist_name = next(
+        line.split(" ", 1)[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("SDIST ")
+    )
+    extracted = wd.cwd / "extracted"
+    extracted.mkdir()
+    with tarfile.open(dist / sdist_name) as tar:
+        tar.extractall(extracted, filter="data")
+    project = next(extracted.iterdir())
+
+    wheel_code = (
+        "from setuptools import build_meta\n"
+        "print('WHEEL', build_meta.build_wheel('dist'))\n"
+    )
+    result = run([sys.executable, "-c", wheel_code], project)
+    assert result.returncode == 0, f"build failed\n{result.stdout}\n{result.stderr}"
+
+    wheel_name = next(
+        line.split(" ", 1)[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("WHEEL ")
+    )
+    with zipfile.ZipFile(project / "dist" / wheel_name) as whl:
+        rebuilt = whl.read("demo_pkg/_version.py").decode()
+    sdist_version_file = (project / "src" / "demo_pkg" / "_version.py").read_text()
+
+    assert _commit_id_line(sdist_version_file) != "__commit_id__ = commit_id = None"
+    assert _commit_id_line(rebuilt) == _commit_id_line(sdist_version_file)

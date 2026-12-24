@@ -43,6 +43,60 @@ class TestEggInfoDiscovery:
         assert isinstance(result, MetadataWorkdir)
         assert result.metadata_dir == egg_info
 
+    @pytest.mark.issue(1595)
+    def test_discover_egg_info_metadata_src_layout(self, tmp_path: Path) -> None:
+        """setuptools puts a src layout's egg-info under ``src/``.
+
+        The probe must find it there, otherwise a wheel rebuilt from the
+        sdist loses the commit id recorded in it (:issue:`1595`).
+        """
+        from setuptools_scm._integration._discover import discover_egg_info_metadata
+
+        egg_info = tmp_path / "src" / "mypkg.egg-info"
+        egg_info.mkdir(parents=True)
+        write_scm_version_data(
+            egg_info,
+            ScmVersionData(
+                tag="1.0.0",
+                distance=0,
+                node="gabc1234",
+                dirty=False,
+                branch="main",
+                node_date=None,
+            ),
+        )
+        write_scm_file_list(egg_info, ["src/mypkg/__init__.py"])
+
+        result = discover_egg_info_metadata(tmp_path, config=Configuration())
+        assert isinstance(result, MetadataWorkdir)
+        assert result.metadata_dir == egg_info
+
+    @pytest.mark.issue(1595)
+    def test_discover_egg_info_root_wins_over_src_layout(self, tmp_path: Path) -> None:
+        """When both layouts carry metadata the project root is the project's."""
+        from setuptools_scm._integration._discover import discover_egg_info_metadata
+
+        root_egg_info = tmp_path / "mypkg.egg-info"
+        root_egg_info.mkdir()
+        src_egg_info = tmp_path / "src" / "mypkg.egg-info"
+        src_egg_info.mkdir(parents=True)
+        for egg_info in (root_egg_info, src_egg_info):
+            write_scm_version_data(
+                egg_info,
+                ScmVersionData(
+                    tag="1.0.0",
+                    distance=0,
+                    node="gabc1234",
+                    dirty=False,
+                    branch="main",
+                    node_date=None,
+                ),
+            )
+
+        result = discover_egg_info_metadata(tmp_path, config=Configuration())
+        assert isinstance(result, MetadataWorkdir)
+        assert result.metadata_dir == root_egg_info
+
     def test_discover_egg_info_no_metadata(self, tmp_path: Path) -> None:
         from setuptools_scm._integration._discover import discover_egg_info_metadata
 
