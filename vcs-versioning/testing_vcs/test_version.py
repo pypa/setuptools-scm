@@ -687,3 +687,28 @@ def test_all_entrypoints_return_none() -> None:
         ),
     ):
         format_version(version)
+
+
+def test_scm_version_uses_config_env_source_date_epoch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import datetime, timezone
+
+    from packaging.version import Version
+    from vcs_versioning import VcsEnvironment
+    from vcs_versioning._scm_version import ScmVersion
+
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "946684800")  # 2000-01-01
+    cfg = VcsEnvironment.from_env(
+        env={"SOURCE_DATE_EPOCH": "1609459200"}
+    ).build_config()
+
+    direct = ScmVersion(tag=Version("1.0"), config=cfg, node="gabc", dirty=True)
+    helper = meta("1.0", config=cfg, node="gabc", dirty=True)
+    assert direct.time == helper.time == datetime(2021, 1, 1, tzinfo=timezone.utc)
+
+    explicit = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    overridden = ScmVersion(
+        tag=Version("1.0"), config=cfg, node="gabc", dirty=True, time=explicit
+    )
+    assert overridden.time == explicit
