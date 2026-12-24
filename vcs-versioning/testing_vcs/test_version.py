@@ -704,7 +704,7 @@ def test_scm_version_uses_config_env_source_date_epoch(
     ).build_config()
 
     direct = ScmVersion(tag=Version("1.0"), config=cfg, node="gabc", dirty=True)
-    helper = meta("1.0", config=cfg, node="gabc", dirty=True)
+    helper = meta("1.0", preformatted=True, config=cfg, node="gabc", dirty=True)
     assert direct.time == helper.time == datetime(2021, 1, 1, tzinfo=timezone.utc)
 
     explicit = datetime(2024, 1, 1, tzinfo=timezone.utc)
