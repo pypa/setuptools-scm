@@ -55,9 +55,7 @@ def assert_root(monkeypatch: pytest.MonkeyPatch, expected_root: str) -> None:
 
     def assertion(config: Configuration) -> ScmVersion:
         assert config.absolute_root == expected_root
-        from packaging.version import Version
-
-        return ScmVersion(Version("1.0"), config=config)
+        return meta("1.0", config=config)
 
     import vcs_versioning._get_version_impl
 

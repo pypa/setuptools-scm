@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from vcs_versioning import _config
 from vcs_versioning._entrypoints import _get_ep
-from vcs_versioning._scm_version import ScmVersion
+from vcs_versioning._scm_version import meta
 from vcs_versioning._version_cls import Version
 from vcs_versioning._version_schemes._towncrier import (
     _determine_bump_type,
@@ -248,7 +248,7 @@ def test_version_from_fragments_exact(
     changelog_dir: Path, config: _config.Configuration
 ) -> None:
     """Test version scheme when exactly on a tag."""
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=0,
         node="abc123",
@@ -263,7 +263,7 @@ def test_version_from_fragments_no_fragments(
     changelog_dir: Path, config: _config.Configuration
 ) -> None:
     """Test version scheme with no fragments falls back to guess-next-dev."""
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -281,7 +281,7 @@ def test_version_from_fragments_major_bump(
     """Test version scheme with removal fragments (major bump)."""
     (changelog_dir / "1.removal.md").write_text("Remove old API")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -298,7 +298,7 @@ def test_version_from_fragments_major_fragment_bump(
     """Test version scheme with major fragments (major bump)."""
     (changelog_dir / "1.major.md").write_text("First stable release")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("0.5.3"),
         distance=5,
         node="abc123",
@@ -315,7 +315,7 @@ def test_version_from_fragments_breaking_fragment_bump(
     """Test version scheme with breaking fragments (major bump)."""
     (changelog_dir / "1.breaking.md").write_text("Breaking API change")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("2.1.0"),
         distance=3,
         node="def456",
@@ -332,7 +332,7 @@ def test_version_from_fragments_minor_bump(
     """Test version scheme with feature fragments (minor bump)."""
     (changelog_dir / "1.feature.md").write_text("Add new feature")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -349,7 +349,7 @@ def test_version_from_fragments_patch_bump(
     """Test version scheme with bugfix fragments (patch bump)."""
     (changelog_dir / "1.bugfix.md").write_text("Fix bug")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -369,7 +369,7 @@ def test_version_from_fragments_precedence(
     (changelog_dir / "2.feature.md").write_text("Add feature")
     (changelog_dir / "3.bugfix.md").write_text("Fix bug")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -388,7 +388,7 @@ def test_version_from_fragments_minor_over_patch(
     (changelog_dir / "1.feature.md").write_text("Add feature")
     (changelog_dir / "2.bugfix.md").write_text("Fix bug")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -406,7 +406,7 @@ def test_version_from_fragments_deprecation_is_minor(
     """Test that deprecation triggers a minor bump."""
     (changelog_dir / "1.deprecation.md").write_text("Deprecate method")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -423,7 +423,7 @@ def test_version_from_fragments_doc_is_patch(
     """Test that doc changes trigger a patch bump."""
     (changelog_dir / "1.doc.md").write_text("Update docs")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -440,7 +440,7 @@ def test_version_from_fragments_misc_is_patch(
     """Test that misc changes trigger a patch bump."""
     (changelog_dir / "1.misc.md").write_text("Refactor")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -457,7 +457,7 @@ def test_version_from_fragments_major_from_0_x(
     """Test major bump from 0.x version."""
     (changelog_dir / "1.removal.md").write_text("Remove API")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("0.5.3"),
         distance=5,
         node="abc123",
@@ -474,7 +474,7 @@ def test_version_from_fragments_minor_from_0_x(
     """Test minor bump from 0.x version."""
     (changelog_dir / "1.feature.md").write_text("Add feature")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("0.5.3"),
         distance=5,
         node="abc123",
@@ -489,7 +489,7 @@ def test_version_from_fragments_missing_changelog_dir(
     config: _config.Configuration,
 ) -> None:
     """Test version scheme when changelog.d directory doesn't exist."""
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -507,7 +507,7 @@ def test_version_from_fragments_dirty(
     """Test version scheme with dirty working directory."""
     (changelog_dir / "1.feature.md").write_text("Add feature")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.2.3"),
         distance=5,
         node="abc123",
@@ -570,7 +570,7 @@ def test_version_from_fragments_custom_directory(tmp_path: Path) -> None:
     (changes_dir / "42.feature.md").write_text("New feature")
 
     config = _config.Configuration(root=tmp_path)
-    version = ScmVersion(
+    version = meta(
         tag=Version("1.0.0"),
         distance=3,
         node="abc123",
@@ -614,7 +614,7 @@ def test_zerover_next_version(
     for number, fragment_type in enumerate(fragment_types, start=1):
         (changelog_dir / f"{number}.{fragment_type}.md").write_text("change")
 
-    version = ScmVersion(
+    version = meta(
         tag=Version(tag), distance=5, node="abc123", dirty=False, config=config
     )
     assert version_from_fragments_zerover(version) == f"{expected}.dev5"
@@ -623,7 +623,7 @@ def test_zerover_next_version(
 def test_zerover_without_fragments_falls_back_to_guess_next_dev(
     changelog_dir: Path, config: _config.Configuration
 ) -> None:
-    version = ScmVersion(
+    version = meta(
         tag=Version("0.4.2"), distance=5, node="abc123", dirty=False, config=config
     )
     assert version_from_fragments_zerover(version) == "0.4.3.dev5"
@@ -633,7 +633,7 @@ def test_zerover_exact_tag_is_the_tag(
     changelog_dir: Path, config: _config.Configuration
 ) -> None:
     (changelog_dir / "1.removal.md").write_text("Remove API")
-    version = ScmVersion(
+    version = meta(
         tag=Version("0.4.2"), distance=0, node="abc123", dirty=False, config=config
     )
     assert version_from_fragments_zerover(version) == "0.4.2"

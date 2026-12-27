@@ -180,32 +180,29 @@ def tag_to_version(
     return version
 
 
-def _source_epoch_or_utc_now() -> datetime:
-    """Get datetime from SOURCE_DATE_EPOCH or current UTC time.
+def _deprecated_ambient_time() -> datetime:
+    """Default for ``ScmVersion.time`` when constructed directly without it.
 
-    Used as the default_factory for ``ScmVersion.time``.  In the normal
-    chained API path, ``meta()`` sets ``time`` explicitly from
-    ``config.env.source_date_epoch`` so this factory is only reached
-    when constructing ``ScmVersion`` directly (tests, external plugins).
+    A ``default_factory`` cannot see ``config``, so this can only read the
+    process environment and ignores ``config.env``.
     """
     import os
     from datetime import timezone
 
+    warnings.warn(
+        "Constructing ScmVersion without time= is deprecated, because the default"
+        " ignores config.env. Use meta(), or pass"
+        " time=config.env.source_epoch_or_utc_now()."
+        " time will be required in vcs-versioning 2.0.",
+        DeprecationWarning,
+        stacklevel=3,  # skip the generated __init__
+    )
     val = os.environ.get("SOURCE_DATE_EPOCH")
     if val is not None:
         try:
             return datetime.fromtimestamp(int(val), timezone.utc)
         except (ValueError, OSError):
             pass
-    return datetime.now(timezone.utc)
-
-
-def _time_from_source_date_epoch(source_date_epoch: int | None) -> datetime:
-    """Convert an explicit SOURCE_DATE_EPOCH to datetime, or return utcnow."""
-    from datetime import timezone
-
-    if source_date_epoch is not None:
-        return datetime.fromtimestamp(source_date_epoch, timezone.utc)
     return datetime.now(timezone.utc)
 
 
@@ -229,10 +226,10 @@ class ScmVersion:
     """the branch name if any"""
     node_date: date | None = None
     """the date of the commit if available"""
-    time: datetime = dataclasses.field(default_factory=_source_epoch_or_utc_now)
+    time: datetime = dataclasses.field(default_factory=_deprecated_ambient_time)
     """the current time or source epoch time
     only set for unit-testing version schemes
-    for real usage it must be `now(utc)` or `SOURCE_EPOCH`
+    for real usage it must be `now(utc)` or `SOURCE_DATE_EPOCH`
     """
 
     @property
@@ -409,7 +406,7 @@ def meta(
     if time is not None:
         kwargs["time"] = time
     else:
-        kwargs["time"] = _time_from_source_date_epoch(config.env.source_date_epoch)
+        kwargs["time"] = config.env.source_epoch_or_utc_now()
 
     scm_version = ScmVersion(parsed_version, config=config, **kwargs)
     return scm_version
