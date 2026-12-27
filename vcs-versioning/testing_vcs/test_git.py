@@ -280,6 +280,15 @@ def test_git_parse_shallow_fail(shallow_wd: Path) -> None:
         git.parse(str(shallow_wd), Configuration(), pre_parse=git.fail_on_shallow)
 
 
+@pytest.mark.issue(1591)
+def test_git_parse_shallow_fail_in_worktree(shallow_wd: Path, tmp_path: Path) -> None:
+    # A linked worktree has a .git file, and the shallow list is in the common dir
+    worktree = tmp_path / "wd_shallow_worktree"
+    run(["git", "worktree", "add", str(worktree), "HEAD"], shallow_wd, check=True)
+    with pytest.raises(ValueError, match="git fetch"):
+        git.parse(str(worktree), Configuration(), pre_parse=git.fail_on_shallow)
+
+
 def test_git_shallow_autocorrect(
     shallow_wd: Path, recwarn: pytest.WarningsRecorder
 ) -> None:
