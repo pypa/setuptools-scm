@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -41,7 +42,11 @@ class TestLegacyParseWorkdir:
         config = self._make_config(tmp_path)
 
         def fake_parse(root: _t.PathT, *, config: Configuration) -> ScmVersion | None:
-            return ScmVersion(tag=Version("1.0.0"), config=config)
+            return ScmVersion(
+                tag=Version("1.0.0"),
+                config=config,
+                time=datetime(2024, 1, 1, tzinfo=timezone.utc),
+            )
 
         wd = LegacyParseWorkdir(path=tmp_path, parse_fn=fake_parse)
         wd._config = config

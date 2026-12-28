@@ -6,7 +6,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from vcs_versioning import Configuration, NonNormalizedVersion
+from packaging.version import Version
+from vcs_versioning import Configuration, NonNormalizedVersion, VcsEnvironment
 from vcs_versioning._scm_version import ScmVersion, meta
 from vcs_versioning._version_schemes import (
     calver_by_date,
@@ -687,3 +688,27 @@ def test_all_entrypoints_return_none() -> None:
         ),
     ):
         format_version(version)
+
+
+@pytest.mark.issue(1425)
+def test_meta_takes_time_from_config_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "946684800")
+    env = VcsEnvironment(source_date_epoch=1234567890)
+    config = Configuration(_env=env)
+
+    version = meta("1.0", config=config)
+
+    assert version.time == datetime.fromtimestamp(1234567890, timezone.utc)
+
+
+@pytest.mark.issue(1425)
+def test_scm_version_without_time_is_deprecated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "946684800")
+
+    with pytest.warns(DeprecationWarning, match="without time=") as record:
+        version = ScmVersion(Version("1.0"), config=c)
+
+    assert record[0].filename == __file__
+    assert version.time == datetime.fromtimestamp(946684800, timezone.utc)
