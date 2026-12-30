@@ -316,7 +316,7 @@ class GitWorkdir(Workdir):
         res = self.run_git(cmd[1:])
         if self.config.tag.strict is None:
             _warn_if_strict_would_differ(self, self.config, res)
-        return res
+        return _prefer_highest_tag_on_head(self, self.config, res, match_glob)
 
     def get_scm_version(self) -> ScmVersion | None:
         """Obtain version metadata from this git work directory."""
@@ -714,6 +714,58 @@ def _fail_on_shallow_scope(wd: DistanceScopeCapable, config: Configuration) -> N
             ' the path-restricted distance would be wrong. Correct with "git'
             ' fetch --unshallow", or drop distance_scope.'
         )
+
+
+def _prefer_highest_tag_on_head(
+    wd: GitWorkdir,
+    config: Configuration,
+    describe_res: _CompletedProcess,
+    match_glob: str,
+) -> _CompletedProcess:
+    """Resolve an exact tag to the highest of several tags on HEAD (:issue:`521`).
+
+    ``git describe`` breaks ties between tags pointing at the same commit
+    arbitrarily, so a commit carrying both ``0.1a3`` and ``0.1a4`` can describe as
+    ``0.1a3``.  GitHub only creates lightweight tags, and retagging a release in
+    its web UI leaves several tags on one commit, so the tag has to be resolved by
+    version instead of by whatever describe picked.
+    """
+    output = describe_res.stdout.strip()
+    if describe_res.returncode != 0 or not output:
+        return describe_res
+    tag, distance, node, dirty = _git_parse_describe(output)
+    if distance != 0:
+        return describe_res
+    tags_res = wd.run_git(["tag", "--points-at", "HEAD", "--list", match_glob])
+    if tags_res.returncode != 0:
+        return describe_res
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        current = tag_to_version(tag, config)
+        best_tag, best_version = tag, current
+        for name in tags_res.stdout.splitlines():
+            name = name.strip()
+            if not name or name == tag or current is None:
+                continue
+            version = tag_to_version(name, config)
+            if (
+                version is not None
+                and best_version is not None
+                and version > best_version
+            ):
+                best_tag, best_version = name, version
+    if best_tag == tag:
+        return describe_res
+    rebuilt = f"{best_tag}-{distance}-{node}" if node else best_tag
+    if dirty:
+        rebuilt += "-dirty"
+    log.debug("tags on HEAD: %s resolves to %s", tag, best_tag)
+    return type(describe_res)(
+        args=describe_res.args,
+        returncode=describe_res.returncode,
+        stdout=rebuilt,
+        stderr=describe_res.stderr,
+    )
 
 
 def version_from_describe(

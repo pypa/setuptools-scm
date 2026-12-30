@@ -563,6 +563,20 @@ def test_not_matching_tags(wd: WorkDir) -> None:
     ).startswith("0.11.2")
 
 
+@pytest.mark.issue("https://github.com/pypa/setuptools-scm/issues/521")
+def test_multiple_lightweight_tags_on_head_prefers_highest(wd: WorkDir) -> None:
+    """Several lightweight tags on HEAD must not resolve to git describe's pick.
+
+    GitHub creates lightweight tags, so retagging a release from the web UI leaves
+    more than one tag on the same commit; the version must be the highest of them.
+    """
+    wd.commit_testfile()
+    wd("git tag 0.1a2")
+    wd("git tag 0.1a3")
+    wd("git tag 0.1a4")
+    assert wd.get_version() == "0.1a4"
+
+
 @pytest.mark.issue("https://github.com/pypa/setuptools-scm/issues/411")
 def test_non_dotted_version(wd: WorkDir) -> None:
     wd.commit_testfile()
