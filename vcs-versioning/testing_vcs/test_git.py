@@ -1015,3 +1015,51 @@ def test_dubious_dir(
     assert "fatal: detected dubious ownership in repository" in " ".join(
         caplog.messages
     )
+
+
+@pytest.mark.issue("https://github.com/pypa/setuptools-scm/issues/521")
+def test_highest_lightweight_tag_wins_on_a_tied_commit(wd: WorkDir) -> None:
+    """Several lightweight tags on one commit: the highest version is the tag."""
+    wd.commit_testfile()
+    wd("git tag 0.1a2")
+    wd("git tag 0.1a4")
+    wd.expect_parse(tag="0.1a4", distance=0, dirty=False, node_prefix="g")
+
+
+@pytest.mark.issue("https://github.com/pypa/setuptools-scm/issues/521")
+def test_the_tied_tag_also_wins_after_it(wd: WorkDir) -> None:
+    """The commit after a tied tag resolves from the same tag, so it never
+    goes backwards."""
+    wd.commit_testfile()
+    wd("git tag 0.1a2")
+    wd("git tag 0.1a4")
+    wd.commit_testfile()
+    wd.expect_parse(tag="0.1a4", distance=1, dirty=False, node_prefix="g")
+
+
+@pytest.mark.issue("https://github.com/pypa/setuptools-scm/issues/521")
+def test_an_annotated_tag_keeps_gits_preference(wd: WorkDir) -> None:
+    """An annotated tag outranks a higher lightweight tag next to it."""
+    wd.commit_testfile()
+    wd("git tag -a v1.0 -m release")
+    wd("git tag 1.5")
+    assert wd.get_version() == "1.0"
+
+
+@pytest.mark.issue("https://github.com/pypa/setuptools-scm/issues/521")
+def test_a_lightweight_tag_that_is_no_version_does_not_win(wd: WorkDir) -> None:
+    wd.commit_testfile()
+    wd("git tag 0.1a4")
+    wd("git tag deploy-latest")
+    wd.expect_parse(tag="0.1a4", distance=0, dirty=False, node_prefix="g")
+
+
+@pytest.mark.issue("https://github.com/pypa/setuptools-scm/issues/521")
+def test_a_custom_describe_command_is_used_as_it_stands(wd: WorkDir) -> None:
+    """An explicit describe_command is the user's own answer."""
+    wd.commit_testfile()
+    wd("git tag 0.1a2")
+    wd("git tag 0.1a4")
+    assert wd.get_version(
+        scm={"git": {"describe_command": "git describe --dirty --tags --long"}},
+    ).startswith("0.1a2")

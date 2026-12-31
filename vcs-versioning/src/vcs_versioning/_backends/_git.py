@@ -716,6 +716,64 @@ def _fail_on_shallow_scope(wd: DistanceScopeCapable, config: Configuration) -> N
         )
 
 
+def _highest_tied_lightweight_tag(
+    wd: GitQueryable,
+    config: Configuration,
+    tag: str,
+    distance: int,
+    node: str | None,
+) -> str:
+    """The highest version among the lightweight tags tied with *tag*.
+
+    ``git describe`` answers with a single tag when several point at the same
+    commit: it prefers an annotated tag, and otherwise falls back to the tag
+    name, so ``0.1a2`` can win over ``0.1a4`` on one commit (#521).
+
+    The tie is broken here instead, among the *lightweight* tags only and at
+    the nearest tagged commit, so the tag a project means is also used by every
+    commit after it rather than only by the tagged commit itself.  An annotated
+    tag keeps git's answer: writing one is a deliberate act, and it outranks
+    any number of lightweight tags sitting next to it.
+    """
+    if not isinstance(wd, GitWorkdir):
+        # An emulated (mercurial) describe has no git tag objects to inspect.
+        return tag
+    commit = wd.run_git(
+        ["rev-parse", "--verify", "--quiet", f"{tag}^{{commit}}"]
+    ).parse_success(parse=str)
+    if commit is None:
+        return tag
+    listing = wd.run_git(
+        [
+            "for-each-ref",
+            f"--points-at={commit}",
+            "--format=%(refname:short) %(objecttype)",
+            "refs/tags",
+        ]
+    )
+    tied: list[tuple[str, str]] = []
+    for line in listing.stdout.splitlines():
+        name, _, kind = line.rpartition(" ")
+        if name:
+            tied.append((name, kind))
+    if len(tied) < 2 or dict(tied).get(tag) != "commit":
+        # One tag, or an annotated tag git deliberately preferred.
+        return tag
+    best, best_version = tag, None
+    for name, kind in tied:
+        if kind != "commit":
+            continue
+        try:
+            candidate = meta(
+                tag=name, distance=distance, dirty=False, node=node, config=config
+            )
+        except Exception:  # a tag that is not a version never wins
+            continue
+        if best_version is None or candidate.tag > best_version:
+            best, best_version = name, candidate.tag
+    return best
+
+
 def version_from_describe(
     wd: DistanceScopeCapable,
     config: Configuration,
@@ -724,6 +782,7 @@ def version_from_describe(
     if config.scm.git.describe_command is not None:
         describe_command = config.scm.git.describe_command
 
+    tie_break = False
     if describe_command is not None:
         if isinstance(describe_command, str):
             describe_command = shlex.split(describe_command)
@@ -737,9 +796,14 @@ def version_from_describe(
             _warn_if_describe_command_overrides_strict(wd, config, describe_res)
     else:
         describe_res = wd.default_describe()
+        # Only our own describe leaves the tie-break to us; an explicit
+        # describe_command is the user's answer and is used as it stands.
+        tie_break = True
 
     def parse_describe(output: str) -> ScmVersion:
         tag, distance, node, dirty = _git_parse_describe(output)
+        if tie_break:
+            tag = _highest_tied_lightweight_tag(wd, config, tag, distance, node)
         distance, dirty = apply_distance_scope(wd, config, tag, distance, dirty)
         return meta(tag=tag, distance=distance, dirty=dirty, node=node, config=config)
 
